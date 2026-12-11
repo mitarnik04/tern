@@ -1,0 +1,1871 @@
+'use strict';
+
+/* global Terminal, FitAddon, WebLinksAddon, Unicode11Addon, WebglAddon, t, applyI18n, themeName, THEMES, themeById, xtermTheme, icon, hydrateIcons,
+   AGENTS, isAgent, enabledAgents, defaultAgent, kindIcon, agentName */
+
+// `api` is the global bridge exposed by preload.js
+const $ =(sel) => document.querySelector(sel);
+
+const state = {
+  config: null,
+  appInfo: null,
+  tabs: [],
+  layout: [], // sidebar order: { type: 'tab', id } or { type: 'group', id, name, collapsed, tabs }
+  activeId: null,
+  projects: { roots: [] },
+  launcherScope: null,
+  filter: '',
+  closedGroups: new Set(JSON.parse(localStorage.getItem('closedGroups') || '[]')),
+};
+const ptyToTab = new Map();
+let tabSeq = 0;
+
+// ================================================================ helpers
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const basename = (p) => (p || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
+const samePath = (a, b) => !!a && !!b && a.replace(/[\\/]+$/, '').toLowerCase() === b.replace(/[\\/]+$/, '').toLowerCase();
+const prettyPath = (p) => {
+  const home = state.appInfo?.home;
+  return home && p && p.toLowerCase().startsWith(home.toLowerCase()) ? '~' + p.slice(home.length) : p;
+};
+
+function hexToRgb(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+const rgba = (hex, a) => `rgba(${hexToRgb(hex).join(',')},${a})`;
+function mix(hex, target, amount) {
+  const a = hexToRgb(hex);
+  const b = hexToRgb(target);
+  return '#' + a.map((v, i) => Math.round(v + (b[i] - v) * amount).toString(16).padStart(2, '0')).join('');
+}
+
+async function setConfig(patch) {
+  Object.assign(state.config, patch);
+  await api.setConfig(patch);
+}
+
+// ================================================================ theme
+
+function currentTheme() {
+  return themeById(state.config.theme);
+}
+
+function applyTheme() {
+  const t = currentTheme();
+  const op = state.config.opacity;
+  const root = document.documentElement.style;
+  const sidebarBase = t.dark ? mix(t.bg, '#000000', 0.22) : mix(t.bg, '#000000', 0.04);
+  root.setProperty('--bg', rgba(t.bg, op));
+  root.setProperty('--sidebar-bg', rgba(sidebarBase, Math.min(1, op + 0.05)));
+  root.setProperty('--panel-bg', t.dark ? 'rgba(0,0,0,0.16)' : 'rgba(255,255,255,0.35)');
+  root.setProperty('--sidebar-tint', rgba(sidebarBase, 0.5));
+  root.setProperty('--panel-strong', rgba(mix(t.bg, '#000000', 0.3), 0.5));
+  root.setProperty('--surface', t.dark ? mix(t.bg, '#ffffff', 0.04) : mix(t.bg, '#ffffff', 0.5));
+  root.setProperty('--fg', t.fg);
+  root.setProperty('--muted', rgba(t.fg, 0.66));
+  root.setProperty('--faint', rgba(t.fg, 0.07));
+  root.setProperty('--hover', rgba(t.fg, 0.07));
+  root.setProperty('--border', rgba(t.fg, 0.1));
+  root.setProperty('--accent', t.accent);
+  root.setProperty('--accent-soft', rgba(t.accent, 0.16));
+  root.setProperty('--green', t.ansi[2]);
+  root.setProperty('--yellow', t.ansi[3]);
+  root.setProperty('--red', t.ansi[1]);
+  root.setProperty('--mono', `"${state.config.fontFamily}", Hack, "Cascadia Mono", Consolas, monospace`);
+  root.setProperty('--sidebar-w', state.config.sidebarWidth + 'px');
+  document.body.classList.toggle('sidebar-collapsed', !!state.config.sidebarCollapsed);
+  api.setTitleBarSymbolColor(t.fg, t.dark);
+  for (const tab of state.tabs) tab.term.options.theme = xtermTheme(t);
+  applyBackground();
+}
+
+// ================================================================ background layer
+
+const BACKGROUNDS = [
+  { id: 'none' },
+  { id: 'aurora' },
+  { id: 'halo' },
+  { id: 'sterne' },
+  { id: 'lava' },
+  { id: 'image' },
+];
+
+function fileUrl(p) {
+  return 'file:///' + p.replace(/\\/g, '/').split('/')
+    .map((seg, i) => (i === 0 && /^[A-Za-z]:$/.test(seg) ? seg : encodeURIComponent(seg))).join('/');
+}
+
+// Deterministic scatter of stars in the theme's colors, as an SVG data URL.
+function starfield(t) {
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  let dots = '';
+  for (let i = 0; i < 220; i++) {
+    const big = rnd() < 0.05;
+    const col = big ? t.accent : rnd() < 0.2 ? t.ansi[6] : t.fg;
+    dots += `<circle cx="${(rnd() * 1600).toFixed(1)}" cy="${(rnd() * 1000).toFixed(1)}" r="${(big ? 1.9 : 0.5 + rnd() * 0.8).toFixed(2)}"`
+      + ` fill="${col}" opacity="${(big ? 0.95 : 0.25 + rnd() * 0.5).toFixed(2)}"${big ? ' filter="url(#g)"' : ''}/>`;
+  }
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000"><filter id="g" x="-200%" y="-200%" width="500%" height="500%">`
+    + `<feGaussianBlur stdDeviation="1.8" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>${dots}</svg>`;
+  return `url('data:image/svg+xml,${encodeURIComponent(svg)}')`;
+}
+
+function applyBackground() {
+  const t = currentTheme();
+  const c = state.config;
+  const layer = $('#bg-layer');
+  let id = c.background || 'none';
+  if (id === 'image' && !c.bgImage) id = 'none';
+  document.body.classList.toggle('has-bg', id !== 'none');
+
+  const A = t.ansi;
+  const s = layer.style;
+  s.setProperty('--c1', rgba(t.accent, 0.5));
+  s.setProperty('--c1-soft', rgba(t.accent, 0.16));
+  s.setProperty('--c2', rgba(id === 'sterne' ? A[4] : A[5], id === 'sterne' ? 0.14 : 0.42));
+  s.setProperty('--c3', rgba(A[6], 0.32));
+
+  // rebuild the markup only when something visible changed (keeps animations running)
+  const key = [id, t.id, c.bgImage, c.bgImageDim, c.bgImageBlur].join('|');
+  if (layer.dataset.key === key) return;
+  layer.dataset.key = key;
+  layer.className = 'bg-' + id;
+  let html = '';
+  if (id === 'aurora' || id === 'halo') html = '<div class="fx"></div>';
+  if (id === 'sterne') html = `<div class="fx" style="background-image:${starfield(t)}"></div><div class="fx"></div>`;
+  if (id === 'lava') {
+    const blobs = [[t.accent, '8%', '22vmin', '38s', '0s'], [A[5], '42%', '30vmin', '52s', '-20s'], [A[6], '72%', '19vmin', '44s', '-8s'],
+      [t.accent, '58%', '16vmin', '34s', '-27s'], [A[13], '24%', '18vmin', '47s', '-35s']];
+    html = `<div class="fx">${blobs.map(([col, x, size, dur, delay]) =>
+      `<i style="--c:${col};--x:${x};--s:${size};--d:${dur};animation-delay:${delay}"></i>`).join('')}</div>`;
+  }
+  if (id === 'image') {
+    html = `<div class="fx" style="background-image:url(&quot;${fileUrl(c.bgImage)}&quot;);filter:blur(${c.bgImageBlur}px)"></div>`
+      + `<div class="fx" style="background:${rgba(t.bg, c.bgImageDim)}"></div>`;
+  }
+  layer.innerHTML = html;
+}
+
+async function selectBackground(id) {
+  if (id === 'image' && !state.config.bgImage) {
+    const file = await api.pickImage();
+    if (!file) return;
+    await setConfig({ bgImage: file });
+  }
+  await setConfig({ background: id });
+  applyBackground();
+  renderBgOptions();
+}
+
+function renderBgOptions() {
+  const th = currentTheme();
+  const swatch = {
+    none: th.bg, aurora: `linear-gradient(135deg, ${th.accent}, ${th.ansi[5]})`, halo: `radial-gradient(circle at 100% 0, ${th.accent}, ${th.bg} 75%)`,
+    sterne: `radial-gradient(circle, ${th.fg} 1px, ${th.bg} 1.5px) 0 0/5px 5px`, lava: `radial-gradient(circle at 40% 60%, ${th.ansi[5]} 35%, ${th.bg} 40%)`,
+    image: `linear-gradient(135deg, ${th.ansi[4]}, ${th.ansi[2]})`,
+  };
+  $('#bg-options').innerHTML = BACKGROUNDS.map((b) => `
+    <button class="chip ${state.config.background === b.id ? 'selected' : ''}" data-bg="${b.id}">
+      <span class="sw" style="background:${swatch[b.id]}"></span>${esc(t('bg.' + b.id))}</button>`).join('');
+  const isImage = state.config.background === 'image';
+  $('#bg-image-settings').classList.toggle('hidden', !isImage);
+  $('#bg-image-name').textContent = state.config.bgImage ? basename(state.config.bgImage) : '';
+  $('#set-bg-dim').value = state.config.bgImageDim;
+  $('#out-bg-dim').textContent = Math.round(state.config.bgImageDim * 100) + '%';
+  $('#set-bg-blur').value = state.config.bgImageBlur;
+  $('#out-bg-blur').textContent = state.config.bgImageBlur + 'px';
+}
+
+// animated backgrounds only run while the window is in front
+window.addEventListener('blur', () => document.body.classList.add('paused'));
+window.addEventListener('focus', () => document.body.classList.remove('paused'));
+
+// ================================================================ terminals
+
+function termOptions() {
+  const c = state.config;
+  return {
+    fontFamily: `"${c.fontFamily}", Hack, "Cascadia Mono", Consolas, monospace`,
+    fontSize: c.fontSize,
+    lineHeight: 1.2, // Warp's default line height
+    cursorBlink: true,
+    cursorStyle: c.cursorStyle,
+    cursorInactiveStyle: 'outline',
+    allowTransparency: true,
+    allowProposedApi: true,
+    scrollback: 10000,
+    rescaleOverlappingGlyphs: true,
+    theme: xtermTheme(currentTheme()),
+    windowsPty: { backend: 'conpty', buildNumber: state.appInfo.windowsBuild },
+  };
+}
+
+function tabLabel(tab) {
+  return tab.customName || basename(tab.cwd);
+}
+
+function tabTitle(tab) {
+  if (tab.customName) return tab.customName;
+  // Agents put their current task into the window title (Claude prefixes a status glyph);
+  // until there is one the title is just the program name, so fall back to the folder.
+  const task = (tab.title || '').replace(AGENTS[tab.kind]?.titlePrefix || /^/, '').replace(/^[^\p{L}\p{N}]+/u, '').trim();
+  if (isAgent(tab.kind) && task && !AGENTS[tab.kind].programTitle.test(task)) return task;
+  return basename(tab.cwd);
+}
+
+async function openTab({ cwd, kind = 'shell', agentArgs = '' }) {
+  const id = ++tabSeq;
+  const wrap = document.createElement('div');
+  wrap.className = 'term-wrap';
+  $('#terminals').append(wrap);
+
+  const term = new Terminal(termOptions());
+  const fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  term.loadAddon(new WebLinksAddon.WebLinksAddon((_e, uri) => api.openExternal(uri)));
+  term.loadAddon(new Unicode11Addon.Unicode11Addon());
+  term.unicode.activeVersion = '11';
+
+  const tab = {
+    id, kind, agentArgs, cwd, startCwd: cwd, term, fit, wrap,
+    ptyId: null, title: '', customName: '', git: null,
+    busy: false, attention: false, activity: false, exited: false, lastNotify: 0, color: null,
+  };
+  state.tabs.push(tab);
+  state.layout.push({ type: 'tab', id });
+  activateTab(id);
+
+  term.open(wrap);
+  // WebGL draws block and box characters itself, seamless at any line height (the agents' logos).
+  // scripts/patch-xterm.js fixes its black box behind dimmed text on transparent backgrounds.
+  try {
+    const webgl = new WebglAddon.WebglAddon();
+    webgl.onContextLoss(() => webgl.dispose());
+    term.loadAddon(webgl);
+  } catch (err) {
+    console.warn('WebGL nicht verfügbar, nutze DOM-Renderer', err);
+  }
+  fit.fit();
+
+  term.onData((data) => {
+    if (tab.exited) { if (data === '\r') restartTab(tab); return; }
+    if (tab.ptyId) api.writePty(tab.ptyId, data);
+  });
+  term.onResize(({ cols, rows }) => { if (tab.ptyId) api.resizePty(tab.ptyId, cols, rows); });
+  term.onTitleChange((title) => { tab.title = cleanTitle(title); renderTabs(); });
+  term.onBell(() => flagAttention(tab, note(tab, 'note.waiting')));
+  term.parser.registerOscHandler(9, (data) => handleOsc9(tab, data));
+  term.parser.registerOscHandler(7, (data) => { handleOsc7(tab, data); return true; });
+  term.parser.registerOscHandler(777, (data) => {
+    const [cmd, title = '', ...rest] = data.split(';');
+    const body = rest.join(';'); // a JSON body may itself contain ';'
+    if (cmd !== 'notify') return true;
+    if (body.trim().startsWith('{')) handleAgentEvent(tab, body);
+    else flagAttention(tab, body || title, title);
+    return true;
+  });
+  term.parser.registerOscHandler(99, (data) => { handleOsc99(tab, data); return true; });
+  // full-screen apps (alternate screen: OpenCode, vim, …) fill the panel edge to edge like in Warp;
+  // line-based ones like Claude keep the breathing room around the text
+  term.buffer.onBufferChange((buf) => { wrap.classList.toggle('fullscreen', buf.type === 'alternate'); scheduleFit(tab); });
+  term.parser.registerOscHandler(133, (data) => { handleOsc133(tab, data); return true; });
+  term.attachCustomKeyEventHandler((e) => handleTermKey(e, tab));
+  new ResizeObserver(() => scheduleFit(tab)).observe(wrap);
+  setupDrop(tab);
+
+  await spawnPty(tab);
+  refreshGit(tab);
+  return tab;
+}
+
+async function spawnPty(tab) {
+  const res = await api.createPty({
+    cwd: tab.cwd, kind: tab.kind, agentArgs: tab.agentArgs, cols: tab.term.cols, rows: tab.term.rows,
+    theme: tab.kind === 'opencode' ? currentTheme() : undefined, // OpenCode gets a matching theme file
+  });
+  tab.ptyId = res.id;
+  tab.cwd = res.cwd;
+  ptyToTab.set(res.id, tab);
+  if (isAgent(tab.kind)) state.config.recent = { ...state.config.recent, [res.cwd]: Date.now() };
+  renderTabs();
+  renderProjects(); // running markers
+  updateTopbar();
+}
+
+function restartTab(tab) {
+  tab.exited = false;
+  tab.term.write('\r\n');
+  spawnPty(tab);
+}
+
+function cleanTitle(title) {
+  // ignore titles that are just the shell's executable path
+  if (/\.exe$/i.test(title) || /^(Windows PowerShell|Administrator:)/i.test(title)) return '';
+  return title.trim();
+}
+
+const fitQueue = new Set();
+function scheduleFit(tab) {
+  fitQueue.add(tab);
+  requestAnimationFrame(() => {
+    for (const t of fitQueue) {
+      if (t.wrap.classList.contains('active') && t.wrap.clientWidth > 0) {
+        try { t.fit.fit(); } catch { /* terminal disposed */ }
+      }
+    }
+    fitQueue.clear();
+  });
+}
+
+function activateTab(id) {
+  state.activeId = id;
+  for (const tab of state.tabs) {
+    const active = tab.id === id;
+    tab.wrap.classList.toggle('active', active);
+    if (active) {
+      dismissToast(tab.id);
+      tab.attention = false;
+      tab.activity = false;
+      scheduleFit(tab);
+      setTimeout(() => tab.term.focus(), 0);
+    }
+  }
+  renderTabs();
+  updateTopbar();
+  const tab = activeTab();
+  if (tab) refreshGit(tab);
+}
+
+const activeTab = () => state.tabs.find((t) => t.id === state.activeId) || null;
+
+function closeTab(id) {
+  const idx = state.tabs.findIndex((t) => t.id === id);
+  if (idx < 0) return;
+  const tab = state.tabs[idx];
+  if (tab.ptyId) { api.killPty(tab.ptyId); ptyToTab.delete(tab.ptyId); }
+  tab.term.dispose();
+  tab.wrap.remove();
+  state.tabs.splice(idx, 1);
+  forgetTab(id);
+  dismissToast(id);
+  if (state.activeId === id) {
+    const next = state.tabs[idx] || state.tabs[idx - 1];
+    state.activeId = null;
+    if (next) activateTab(next.id);
+  }
+  renderTabs();
+  renderProjects();
+  updateTopbar();
+}
+
+function cycleTab(dir) {
+  if (!state.tabs.length) return;
+  const idx = state.tabs.findIndex((t) => t.id === state.activeId);
+  const next = state.tabs[(idx + dir + state.tabs.length) % state.tabs.length];
+  activateTab(next.id);
+}
+
+// ---------------------------------------------------------------- escape sequences
+
+function setCwd(tab, dir) {
+  if (!dir || samePath(dir, tab.cwd)) return;
+  tab.cwd = dir;
+  renderTabs();
+  renderProjects();
+  if (tab.id === state.activeId) updateTopbar();
+  refreshGit(tab);
+}
+
+function handleOsc9(tab, data) {
+  if (data.startsWith('9;')) {                     // current directory
+    setCwd(tab, data.slice(2).replace(/^"|"$/g, ''));
+    return true;
+  }
+  if (data.startsWith('4;')) {                     // progress: 4;state;percent
+    const st = data.split(';')[1];
+    const busy = st === '1' || st === '3';
+    if (tab.busy && !busy) { tab.done = true; flagAttention(tab, t('note.done')); }
+    if (busy) tab.done = false;
+    if (tab.busy !== busy) { tab.busy = busy; renderTabs(); }
+    return true;
+  }
+  flagAttention(tab, data);                        // iTerm2-style notification
+  return true;
+}
+
+// OSC 133 (shell integration): A = a new prompt starts, D;code = previous command finished.
+// Every prompt gets a separator line; its dot shows the exit status of the command run there.
+function handleOsc133(tab, data) {
+  const [kind, code] = data.split(';');
+  if (kind === 'D' && tab.lastBlock) {
+    tab.lastBlock.status = code === undefined || code === '0' ? 'ok' : 'fail';
+    tab.lastBlock.el?.classList.add(tab.lastBlock.status);
+  } else if (kind === 'A') {
+    const marker = tab.term.registerMarker(0);
+    if (!marker) return;
+    const deco = tab.term.registerDecoration({ marker, x: 0, width: tab.term.cols, height: 1, layer: 'bottom' });
+    if (!deco) return;
+    const block = { status: null, el: null };
+    deco.onRender((el) => {
+      block.el = el;
+      el.classList.add('block-sep');
+      if (block.status) el.classList.add(block.status);
+    });
+    tab.lastBlock = block;
+  }
+}
+
+function handleOsc7(tab, data) {
+  try {
+    const url = new URL(data);
+    let p = decodeURIComponent(url.pathname);
+    if (/^\/[A-Za-z]:/.test(p)) p = p.slice(1);
+    setCwd(tab, p.replace(/\//g, '\\'));
+  } catch { /* not a file URL */ }
+}
+
+// Structured agent events (JSON in OSC 777), as sent e.g. by the Warp plugins for Claude Code and OpenCode.
+// They only drive the session status; the raw JSON is never shown.
+function handleAgentEvent(tab, json) {
+  let ev;
+  try { ev = JSON.parse(json); } catch { return; }
+  switch (ev.event) {
+    case 'prompt_submit':
+      tab.busy = true; tab.done = false; renderTabs();
+      break;
+    case 'stop':
+      tab.busy = false; tab.done = true; flagAttention(tab, note(tab, 'note.done')); renderTabs();
+      break;
+    case 'stop_failure':
+      tab.busy = false; flagAttention(tab, note(tab, 'note.failed')); renderTabs();
+      break;
+    case 'permission_request':
+      flagAttention(tab, note(tab, 'note.permission'));
+      break;
+    case 'idle_prompt':
+      flagAttention(tab, note(tab, 'note.waiting'));
+      break;
+    default: // session_start, tool_complete, …: nothing to show
+  }
+}
+
+// Notification text for a session; shells have no agent name to put in.
+function note(tab, key) {
+  return isAgent(tab.kind) ? t(key, { agent: agentName(tab.kind) }) : t('note.attention');
+}
+
+// Kitty's notification protocol (OSC 99), used by OpenCode. It first asks what the terminal
+// supports (p=?); after the answer it sends title and body, possibly base64 (e=1) and in
+// chunks (d=0 means more follows).
+function handleOsc99(tab, data) {
+  const cut = data.indexOf(';');
+  const meta = Object.fromEntries((cut < 0 ? data : data.slice(0, cut)).split(':').filter(Boolean).map((kv) => kv.split('=')));
+  let text = cut < 0 ? '' : data.slice(cut + 1);
+  if (meta.p === '?') {
+    if (tab.ptyId) api.writePty(tab.ptyId, `\x1b]99;i=${meta.i || ''}:p=?;p=title,body:a=focus\x1b\\`);
+    return;
+  }
+  if (meta.e === '1') {
+    try { text = new TextDecoder().decode(Uint8Array.from(atob(text), (c) => c.charCodeAt(0))); } catch { /* not base64 */ }
+  }
+  const id = meta.i || '';
+  const n = tab.osc99?.id === id ? tab.osc99 : (tab.osc99 = { id, title: '', body: '' });
+  if (meta.p === 'body') n.body += text; else n.title += text;
+  if (meta.d === '0') return;
+  tab.osc99 = null;
+  tab.busy = false;
+  flagAttention(tab, n.body || n.title, n.title);
+}
+
+function flagAttention(tab, body, title) {
+  const visible = tab.id === state.activeId && document.hasFocus();
+  if (visible) return;
+  tab.attention = true;
+  renderTabs();
+  const now = Date.now();
+  if (now - tab.lastNotify < 3000) return;
+  tab.lastNotify = now;
+  showToast(tab, body || t('note.attention'));
+  api.notify({ title: title || tabLabel(tab), body: body || t('note.attention'), tabId: tab.id });
+}
+
+api.onPtyData((ptyId, data) => {
+  const tab = ptyToTab.get(ptyId);
+  if (!tab) return;
+  tab.term.write(data);
+  if (tab.id !== state.activeId && !tab.activity) { tab.activity = true; renderTabs(); }
+});
+
+api.onPtyExit((ptyId, code) => {
+  const tab = ptyToTab.get(ptyId);
+  if (!tab) return;
+  ptyToTab.delete(ptyId);
+  tab.ptyId = null;
+  tab.exited = true;
+  tab.busy = false;
+  tab.term.write(`\r\n\x1b[2m${t('tab.exitedMsg', { code })}\x1b[0m\r\n`);
+  renderTabs();
+  renderProjects();
+});
+
+api.onFocusTab((id) => activateTab(id));
+window.addEventListener('focus', () => {
+  const tab = activeTab();
+  if (tab && tab.attention) { tab.attention = false; renderTabs(); }
+});
+
+// ---------------------------------------------------------------- drag & drop: drop files -> paste their paths
+
+function setupDrop(tab) {
+  tab.wrap.addEventListener('dragover', (e) => { e.preventDefault(); });
+  tab.wrap.addEventListener('drop', (e) => {
+    e.preventDefault();
+    const paths = [...e.dataTransfer.files].map((f) => api.pathForFile(f)).filter(Boolean);
+    if (!paths.length) return;
+    tab.term.paste(paths.map((p) => (/\s/.test(p) ? `"${p}"` : p)).join(' '));
+    tab.term.focus();
+  });
+}
+
+// ================================================================ git
+
+async function refreshGit(tab) {
+  if (!tab || tab.gitPending) return;
+  tab.gitPending = true;
+  try {
+    const info = await api.gitInfo(tab.cwd);
+    const changed = JSON.stringify(info) !== JSON.stringify(tab.git);
+    tab.git = info;
+    if (changed) {
+      renderTabs();
+      if (tab.id === state.activeId) updateTopbar();
+    }
+  } finally {
+    tab.gitPending = false;
+  }
+}
+
+setInterval(() => { const t = activeTab(); if (t && document.hasFocus()) refreshGit(t); }, 3000);
+setInterval(() => state.tabs.forEach((t) => t.id !== state.activeId && refreshGit(t)), 20000);
+
+// ================================================================ keyboard
+
+function copySelection(tab) {
+  const sel = tab?.term.getSelection();
+  if (sel) { api.writeClipboard(sel); tab.term.clearSelection(); return true; }
+  return false;
+}
+
+async function pasteInto(tab) {
+  const clip = await api.readClipboard();
+  if (clip.text) tab.term.paste(clip.text);
+  else if (clip.hasImage && tab.ptyId) api.writePty(tab.ptyId, '\x16'); // let the agent read the image itself
+}
+
+function hereDir() {
+  return activeTab()?.cwd || null;
+}
+
+// Global app shortcuts. Returns an action or null.
+function matchShortcut(e) {
+  const ctrl = e.ctrlKey && !e.altKey && !e.metaKey;
+  if (!ctrl) return null;
+  const k = e.key.toLowerCase();
+  if (e.shiftKey) {
+    if (e.code === 'KeyP') return () => openPalette();
+    if (e.code === 'KeyO') return () => toggleLauncher();
+    if (e.code === 'KeyT') return () => openTab({ cwd: hereDir() || state.appInfo.home, kind: 'shell' });
+    if (e.code === 'KeyN') return () => openTab({ cwd: hereDir() || state.appInfo.home, kind: defaultAgent() });
+    if (e.code === 'KeyW') return () => state.activeId && closeTab(state.activeId);
+    if (e.code === 'KeyB') return () => toggleSidebar();
+    if (e.key === 'Tab') return () => cycleTab(-1);
+    return null;
+  }
+  if (e.key === 'Tab') return () => cycleTab(1);
+  if (k === ',') return () => openSettings();
+  if (/^[1-9]$/.test(e.key)) {
+    const tab = state.tabs[Number(e.key) - 1];
+    return tab ? () => activateTab(tab.id) : null;
+  }
+  if (k === '=' || k === '+') return () => changeFontSize(1);
+  if (k === '-') return () => changeFontSize(-1);
+  if (k === '0') return () => changeFontSize(0);
+  return null;
+}
+
+function handleTermKey(e, tab) {
+  const down = e.type === 'keydown';
+  // copy / paste
+  if (e.ctrlKey && !e.altKey && e.code === 'KeyC' && (e.shiftKey || tab.term.hasSelection())) {
+    if (down) copySelection(tab);
+    return false;
+  }
+  if (e.ctrlKey && !e.altKey && e.code === 'KeyV') {
+    if (down) { e.preventDefault(); pasteInto(tab); }
+    return false;
+  }
+  // Shift+Enter = newline in the agent's prompt (sent as Alt+Enter, which both agents understand)
+  if (isAgent(tab.kind) && e.key === 'Enter' && e.shiftKey && !e.ctrlKey && !e.altKey) {
+    if (down && tab.ptyId) api.writePty(tab.ptyId, '\x1b\r');
+    return false;
+  }
+  const action = matchShortcut(e);
+  if (action) {
+    if (down) { e.preventDefault(); action(); }
+    return false;
+  }
+  return true;
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.target.closest?.('.xterm')) return; // handled by handleTermKey
+  if (e.key === 'Escape') {
+    if (!$('#ctxmenu').classList.contains('hidden')) return hideMenu();
+    if (launcherOpen()) return closeLauncher();
+    if (!$('#settings').classList.contains('hidden')) return closeSettings();
+  }
+  const action = matchShortcut(e);
+  if (action) { e.preventDefault(); action(); }
+});
+
+function changeFontSize(delta) {
+  const size = delta === 0 ? 16 : Math.min(28, Math.max(9, state.config.fontSize + delta));
+  setConfig({ fontSize: size });
+  for (const tab of state.tabs) { tab.term.options.fontSize = size; scheduleFit(tab); }
+}
+
+function toggleSidebar() {
+  setConfig({ sidebarCollapsed: !state.config.sidebarCollapsed });
+  document.body.classList.toggle('sidebar-collapsed', state.config.sidebarCollapsed);
+  const tab = activeTab();
+  if (tab) scheduleFit(tab);
+}
+
+// ================================================================ sidebar: sessions
+
+// ---------------------------------------------------------------- session list
+// Sidebar layout: top-level entries are single sessions or temporary folders holding sessions.
+// Nothing here is saved: sessions, folders and colors all end with the app.
+
+const TAB_COLORS = [
+  { id: 'red', ansi: 1 },
+  { id: 'yellow', ansi: 3 },
+  { id: 'green', ansi: 2 },
+  { id: 'blue', ansi: 4 },
+  { id: 'magenta', ansi: 5 },
+];
+const tabColor = (id) => {
+  const c = TAB_COLORS.find((x) => x.id === id);
+  return c ? currentTheme().ansi[c.ansi] : null;
+};
+
+let groupSeq = 0;
+const tabById = (id) => state.tabs.find((t) => t.id === id);
+const groupById = (id) => state.layout.find((e) => e.type === 'group' && e.id === id);
+
+// session ids in the order they appear in the sidebar
+function flatOrder() {
+  return state.layout.flatMap((e) => (e.type === 'tab' ? [e.id] : e.tabs));
+}
+
+// keep state.tabs in sidebar order, so Strg+1–9 and Strg+Tab follow what you see
+function syncTabOrder() {
+  const order = flatOrder();
+  state.tabs.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+}
+
+function detachTab(id) {
+  state.layout = state.layout.filter((e) => !(e.type === 'tab' && e.id === id));
+  for (const e of state.layout) if (e.type === 'group') e.tabs = e.tabs.filter((t) => t !== id);
+}
+
+// called when a session closes: a folder disappears once its last session is gone
+function forgetTab(id) {
+  const owner = state.layout.find((e) => e.type === 'group' && e.tabs.includes(id));
+  detachTab(id);
+  if (owner && !owner.tabs.length) state.layout = state.layout.filter((e) => e !== owner);
+}
+
+function createGroup({ withTab = null, rename = true } = {}) {
+  const group = { type: 'group', id: ++groupSeq, name: t('tab.newFolder'), collapsed: false, tabs: [] };
+  let at = state.layout.length;
+  if (withTab != null) {
+    at = state.layout.findIndex((e) => (e.type === 'tab' && e.id === withTab) || (e.type === 'group' && e.tabs.includes(withTab)));
+    detachTab(withTab);
+    group.tabs.push(withTab);
+  }
+  state.layout.splice(Math.max(0, at), 0, group);
+  syncTabOrder();
+  renderTabs();
+  if (rename) startRename($(`.sgroup-head[data-gid="${group.id}"] .sgroup-name`), group);
+}
+
+function dissolveGroup(group) {
+  const at = state.layout.indexOf(group);
+  state.layout.splice(at, 1, ...group.tabs.map((id) => ({ type: 'tab', id })));
+  syncTabOrder();
+  renderTabs();
+}
+
+function tabRow(tab, index) {
+  // the avatar says what kind of session it is; the trailing mark says its state
+  const mark = tab.exited ? `<span class="st exited" title="${t('tab.st.exited')}">${icon('x')}</span>`
+    : tab.busy ? `<span class="st busy" title="${t('tab.st.busy')}"><span class="spinner"></span></span>`
+      : tab.attention ? `<span class="st attention" title="${t('tab.st.waiting')}"></span>`
+        : tab.done ? `<span class="st done" title="${t('tab.st.done')}">${icon('check')}</span>`
+          : tab.activity ? `<span class="st activity" title="${t('tab.st.output')}"></span>` : '';
+  const sub = `<span dir="ltr">${esc(prettyPath(tab.cwd))}</span>`;
+  const color = tabColor(tab.color);
+  return `
+    <li class="tab-item ${tab.kind} ${tab.exited ? 'exited' : ''} ${tab.id === state.activeId ? 'active' : ''} ${color ? 'tinted' : ''}"
+      data-id="${tab.id}" draggable="true" ${color ? `style="--tc:${color}"` : ''}
+      title="${esc(tab.cwd)}${index < 9 ? t('tab.hint', { n: index + 1 }) : ''}">
+      <span class="tab-avatar" title="${isAgent(tab.kind) ? t('tab.kind.agent', { agent: AGENTS[tab.kind].full }) : t('tab.kind.shell')}">${icon(kindIcon(tab.kind))}</span>
+      <span class="tab-text">
+        <div class="tab-name">${esc(tabTitle(tab))}</div>
+        <div class="tab-sub">${sub}</div>
+      </span>
+      <span class="tab-status">${mark}</span>
+      <button class="icon-btn tab-close" data-close="${tab.id}" title="${t('tab.close')}">${icon('x')}</button>
+    </li>`;
+}
+
+function renderTabs() {
+  const list = $('#tab-list');
+  if (list.querySelector('.tab-rename')) return; // don't yank the field away mid-rename
+  const order = flatOrder();
+  if (!state.layout.length) {
+    list.innerHTML = `<li class="tabs-empty">${t('tab.none')}</li>`;
+  } else {
+    list.innerHTML = state.layout.map((e) => {
+      if (e.type === 'tab') return tabRow(tabById(e.id), order.indexOf(e.id));
+      const busy = e.tabs.some((id) => tabById(id)?.busy);
+      const waiting = e.tabs.some((id) => tabById(id)?.attention);
+      return `
+        <li class="sgroup ${e.collapsed ? 'collapsed' : ''}" data-gid="${e.id}">
+          <div class="sgroup-head" data-gid="${e.id}" draggable="true">
+            <span class="sgroup-chevron">${icon('chevron')}</span>
+            <span class="sgroup-name">${esc(e.name)}</span>
+            <span class="sgroup-count">${e.collapsed && waiting ? '<span class="st attention"></span>' : e.collapsed && busy ? '<span class="spinner"></span>' : e.tabs.length}</span>
+          </div>
+          <ul class="sgroup-body">
+            ${e.tabs.length ? e.tabs.map((id) => tabRow(tabById(id), order.indexOf(id))).join('') : `<li class="sgroup-empty">${t('tab.dropHere')}</li>`}
+          </ul>
+        </li>`;
+    }).join('');
+  }
+  $('#welcome').classList.toggle('hidden', state.tabs.length > 0);
+  document.body.classList.toggle('no-tabs', state.tabs.length === 0);
+  $('#tab-count').textContent = state.tabs.length || '';
+}
+
+// ---------------------------------------------------------------- inline rename
+
+// Edits a session or folder name in place: the field takes the label's exact spot and type,
+// everything is selected, Enter or clicking away saves, Escape cancels, empty restores the default.
+function startRename(nameEl, target) {
+  if (!nameEl) return;
+  const isGroup = target.type === 'group';
+  const input = document.createElement('input');
+  input.className = 'tab-rename';
+  const original = isGroup ? target.name : tabTitle(target);
+  input.value = original;
+  input.spellcheck = false;
+  const row = nameEl.closest('[draggable]');
+  if (row) row.draggable = false;
+  nameEl.replaceWith(input);
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = (save) => {
+    if (done) return;
+    done = true;
+    if (save && input.value.trim() !== original) { // unchanged: keep the automatic name
+      const v = input.value.trim();
+      if (isGroup) target.name = v || t('tab.newFolder');
+      else target.customName = v;
+    }
+    input.remove();
+    renderTabs();
+    if (!isGroup) target.term.focus();
+    else activeTab()?.term.focus();
+  };
+  input.addEventListener('keydown', (ev) => {
+    ev.stopPropagation();
+    if (ev.key === 'Enter') { ev.preventDefault(); finish(true); }
+    if (ev.key === 'Escape') { ev.preventDefault(); finish(false); }
+  });
+  input.addEventListener('blur', () => finish(true));
+  input.addEventListener('mousedown', (ev) => ev.stopPropagation());
+  input.addEventListener('click', (ev) => ev.stopPropagation());
+  input.addEventListener('dblclick', (ev) => ev.stopPropagation());
+}
+
+// ---------------------------------------------------------------- clicks & menus
+
+$('#tab-list').addEventListener('click', (e) => {
+  const close = e.target.closest('[data-close]');
+  if (close) { closeTab(Number(close.dataset.close)); return; }
+  // the second click of a double-click belongs to the rename: activating again would move the
+  // focus to the terminal and close the rename field right after it opened
+  if (e.detail >= 2) return;
+  const head = e.target.closest('.sgroup-head');
+  if (head) {
+    const g = groupById(Number(head.dataset.gid));
+    g.collapsed = !g.collapsed;
+    renderTabs();
+    return;
+  }
+  const item = e.target.closest('.tab-item');
+  if (item) activateTab(Number(item.dataset.id));
+});
+
+$('#tab-list').addEventListener('dblclick', (e) => {
+  const groupName = e.target.closest('.sgroup-name');
+  if (groupName) {
+    const g = groupById(Number(groupName.closest('.sgroup-head').dataset.gid));
+    g.collapsed = !g.collapsed; // undo the toggle from the first click
+    renderTabs();
+    startRename($(`.sgroup-head[data-gid="${g.id}"] .sgroup-name`), g);
+    return;
+  }
+  // like Warp: a double-click anywhere on the row renames the session
+  const item = e.target.closest('.tab-item');
+  if (item && !e.target.closest('[data-close]')) startRename(item.querySelector('.tab-name'), tabById(Number(item.dataset.id)));
+});
+
+$('#sessions-section').addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  const item = e.target.closest('.tab-item');
+  const head = e.target.closest('.sgroup-head');
+  if (item) {
+    const tab = tabById(Number(item.dataset.id));
+    const inGroup = state.layout.some((g) => g.type === 'group' && g.tabs.includes(tab.id));
+    showMenu(e.clientX, e.clientY, [
+      inGroup
+        ? { label: t('menu.outOfFolder'), icon: 'folder', action: () => { const g = state.layout.find((x) => x.type === 'group' && x.tabs.includes(tab.id)); detachTab(tab.id); state.layout.splice(state.layout.indexOf(g) + 1, 0, { type: 'tab', id: tab.id }); syncTabOrder(); renderTabs(); } }
+        : { label: t('menu.newFolderWith'), icon: 'folder', action: () => createGroup({ withTab: tab.id }) },
+      'sep',
+      ...enabledAgents().map((a) => ({ label: t('menu.agentHere', { agent: agentName(a) }), icon: AGENTS[a].icon, action: () => openTab({ cwd: tab.cwd, kind: a }) })),
+      { label: t('menu.shellHere'), icon: 'terminal', action: () => openTab({ cwd: tab.cwd, kind: 'shell' }) },
+      'sep',
+      { label: t('menu.editor'), icon: 'code', action: () => api.openEditor(tab.cwd) },
+      { label: t('menu.explorer'), icon: 'folder', action: () => api.openExplorer(tab.cwd) },
+      { label: t('menu.copyPath'), icon: 'copy', action: () => api.writeClipboard(tab.cwd) },
+      'sep',
+      { type: 'colors', value: tab.color || null, pick: (c) => { tab.color = c; renderTabs(); } },
+    ]);
+    return;
+  }
+  if (head) {
+    const g = groupById(Number(head.dataset.gid));
+    showMenu(e.clientX, e.clientY, [
+      { label: t('menu.dissolve'), icon: 'folder', action: () => dissolveGroup(g) },
+      'sep',
+      { label: t('menu.closeFolder'), icon: 'x', danger: true, action: () => [...g.tabs].forEach(closeTab) },
+    ]);
+    return;
+  }
+  // free space below the sessions
+  showMenu(e.clientX, e.clientY, [
+    { label: t('menu.newFolder'), icon: 'folder', action: () => createGroup() },
+    'sep',
+    ...enabledAgents().map((a) => ({ label: t('menu.newAgent', { agent: agentName(a) }), icon: AGENTS[a].icon, action: () => openTab({ cwd: activeTab()?.cwd || state.appInfo.home, kind: a }) })),
+    { label: t('menu.newShell'), icon: 'terminal', action: () => openTab({ cwd: activeTab()?.cwd || state.appInfo.home, kind: 'shell' }) },
+  ]);
+});
+
+// ---------------------------------------------------------------- drag & drop
+
+let drag = null; // { type: 'tab' | 'group', id }
+
+function clearDropMarks() {
+  for (const el of $('#tab-list').querySelectorAll('.drop-before, .drop-after, .drop-into')) {
+    el.classList.remove('drop-before', 'drop-after', 'drop-into');
+  }
+}
+
+// Works out where a drop at this pointer position lands: { el, mark, group, index }.
+function dropTarget(e) {
+  const row = e.target.closest('.tab-item');
+  const head = e.target.closest('.sgroup-head');
+  const empty = e.target.closest('.sgroup-empty');
+  const after = (el) => e.clientY > el.getBoundingClientRect().top + el.offsetHeight / 2;
+
+  if (drag.type === 'tab') {
+    if (head || empty) {
+      const g = groupById(Number((head || empty.closest('.sgroup')).dataset.gid));
+      return { el: head || empty, mark: 'drop-into', group: g, index: g.tabs.length };
+    }
+    if (row) {
+      const id = Number(row.dataset.id);
+      if (id === drag.id) return null;
+      const g = state.layout.find((x) => x.type === 'group' && x.tabs.includes(id));
+      const a = after(row);
+      if (g) return { el: row, mark: a ? 'drop-after' : 'drop-before', group: g, index: g.tabs.indexOf(id) + (a ? 1 : 0) };
+      const at = state.layout.findIndex((x) => x.type === 'tab' && x.id === id);
+      return { el: row, mark: a ? 'drop-after' : 'drop-before', group: null, index: at + (a ? 1 : 0) };
+    }
+  } else {
+    // folders move between top-level entries only
+    const top = e.target.closest('#tab-list > li');
+    if (top && !(top.classList.contains('sgroup') && Number(top.dataset.gid) === drag.id)) {
+      const at = [...$('#tab-list').children].indexOf(top);
+      const a = after(top);
+      return { el: top, mark: a ? 'drop-after' : 'drop-before', group: null, index: at + (a ? 1 : 0) };
+    }
+  }
+  // empty space: to the end
+  const last = $('#tab-list').lastElementChild;
+  return last ? { el: last, mark: 'drop-after', group: null, index: state.layout.length } : null;
+}
+
+$('#tab-list').addEventListener('dragstart', (e) => {
+  const head = e.target.closest('.sgroup-head');
+  const row = e.target.closest('.tab-item');
+  if (head) drag = { type: 'group', id: Number(head.dataset.gid) };
+  else if (row) drag = { type: 'tab', id: Number(row.dataset.id) };
+  else return;
+  e.dataTransfer.effectAllowed = 'move';
+  e.dataTransfer.setData('application/x-tern-session', String(drag.id));
+  requestAnimationFrame(() => (head || row).classList.add('dragging'));
+});
+
+$('#sessions-section').addEventListener('dragover', (e) => {
+  if (!drag) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'move';
+  const t = dropTarget(e);
+  clearDropMarks();
+  if (t) t.el.classList.add(t.mark);
+});
+
+$('#sessions-section').addEventListener('dragleave', (e) => {
+  if (!e.relatedTarget || !$('#sessions-section').contains(e.relatedTarget)) clearDropMarks();
+});
+
+$('#sessions-section').addEventListener('drop', (e) => {
+  if (!drag) return;
+  e.preventDefault();
+  const t = dropTarget(e);
+  clearDropMarks();
+  if (!t) return;
+  if (drag.type === 'tab') {
+    // removing the dragged session first shifts later positions in the same list by one
+    const container = t.group ? t.group.tabs : state.layout;
+    const oldIndex = t.group ? container.indexOf(drag.id) : container.findIndex((x) => x.type === 'tab' && x.id === drag.id);
+    let index = t.index;
+    if (oldIndex !== -1 && oldIndex < index) index--;
+    detachTab(drag.id);
+    if (t.group) t.group.tabs.splice(index, 0, drag.id);
+    else state.layout.splice(Math.min(index, state.layout.length), 0, { type: 'tab', id: drag.id });
+  } else {
+    const g = groupById(drag.id);
+    const from = state.layout.indexOf(g);
+    let index = t.index;
+    if (from < index) index--;
+    state.layout.splice(from, 1);
+    state.layout.splice(Math.min(index, state.layout.length), 0, g);
+  }
+  syncTabOrder();
+  renderTabs();
+});
+
+$('#tab-list').addEventListener('dragend', () => {
+  drag = null;
+  clearDropMarks();
+  for (const el of $('#tab-list').querySelectorAll('.dragging')) el.classList.remove('dragging');
+});
+
+// ---------------------------------------------------------------- in-app notifications
+
+// Small cards at the top left of the terminal area. Their timer only runs while the window
+// is in front, so nothing disappears while you are looking elsewhere.
+const toasts = new Map(); // tabId -> { el, timer }
+
+function showToast(tab, text) {
+  dismissToast(tab.id);
+  const el = document.createElement('div');
+  const color = tabColor(tab.color);
+  el.className = `toast ${tab.kind}`;
+  if (color) el.style.setProperty('--tc', color);
+  el.innerHTML = `
+    <span class="tab-avatar">${icon(kindIcon(tab.kind))}</span>
+    <span class="toast-text"><b>${esc(tabTitle(tab))}</b><span>${esc(text)}</span></span>
+    <button class="icon-btn toast-close" title="${t('note.dismiss')}">${icon('x')}</button>`;
+  el.addEventListener('click', (ev) => {
+    dismissToast(tab.id);
+    if (!ev.target.closest('.toast-close')) activateTab(tab.id);
+  });
+  el.addEventListener('mouseenter', () => clearTimeout(toasts.get(tab.id)?.timer));
+  el.addEventListener('mouseleave', () => armToast(tab.id));
+  $('#toasts').prepend(el);
+  toasts.set(tab.id, { el, timer: null });
+  while (toasts.size > 3) dismissToast(toasts.keys().next().value);
+  armToast(tab.id);
+}
+
+function armToast(id) {
+  const t = toasts.get(id);
+  if (!t || !document.hasFocus()) return;
+  clearTimeout(t.timer);
+  t.timer = setTimeout(() => dismissToast(id), 6000);
+}
+
+function dismissToast(id) {
+  const t = toasts.get(id);
+  if (!t) return;
+  clearTimeout(t.timer);
+  toasts.delete(id);
+  t.el.classList.add('leaving');
+  t.el.addEventListener('animationend', () => t.el.remove(), { once: true });
+  setTimeout(() => t.el.remove(), 400);
+}
+
+window.addEventListener('focus', () => { for (const id of toasts.keys()) armToast(id); });
+
+// A downloaded update shows a chip in the top bar, like Warp; clicking it restarts into the new
+// version. Left alone, the update installs the next time Tern quits.
+let updateVersion = null;
+function renderUpdateChip() {
+  const chip = $('#update-chip');
+  chip.classList.toggle('hidden', !updateVersion);
+  if (!updateVersion) return;
+  $('#update-label').textContent = t('update.chip');
+  chip.title = `${t('note.update', { version: updateVersion })} · ${t('note.update.body')}`;
+}
+api.onUpdateReady((version) => { updateVersion = version; renderUpdateChip(); });
+$('#update-chip').addEventListener('click', () => api.installUpdate());
+
+// ================================================================ pinned folders & projects
+
+const TYPE_BADGES = {
+  rust: ['RS', 1], go: ['GO', 6], python: ['PY', 4], dotnet: ['C#', 5], java: ['JV', 1], kotlin: ['KT', 5],
+  php: ['PHP', 5], ruby: ['RB', 1], dart: ['DT', 6], elixir: ['EX', 5], cpp: ['C++', 4], deno: ['DN', 2],
+  node: ['JS', 3], web: ['WEB', 3], docker: ['DK', 4], claude: ['✳', null], opencode: ['OC', null], git: ['GIT', 2],
+};
+
+function badge(types) {
+  const t = currentTheme();
+  const type = types && types[0];
+  if (!type) return `<span class="badge">${icon('folder', 'tiny')}</span>`;
+  const [label, ansi] = TYPE_BADGES[type] || [type.slice(0, 2).toUpperCase(), 7];
+  const color = ansi === null ? t.accent : t.ansi[ansi];
+  return `<span class="badge" style="--bc:${color}" title="${esc(types.join(', '))}">${esc(label)}</span>`;
+}
+
+// Every place the app knows: the pinned folders themselves and what was found inside them.
+function allProjects() {
+  const seen = new Map();
+  for (const root of state.projects.roots) {
+    if (root.self) seen.set(root.self.path.toLowerCase(), root.self);
+    for (const p of root.projects) if (!seen.has(p.path.toLowerCase())) seen.set(p.path.toLowerCase(), p);
+  }
+  return [...seen.values()];
+}
+
+function findProject(dir) {
+  return allProjects().find((p) => samePath(p.path, dir));
+}
+
+function findPin(dir) {
+  return state.projects.roots.find((r) => samePath(r.root, dir));
+}
+
+function isRunning(dir) {
+  return state.tabs.some((t) => !t.exited && samePath(t.cwd, dir));
+}
+
+function projectRow(p, { showRel = false } = {}) {
+  const name = showRel && p.rel && p.rel !== p.name ? p.rel : p.name;
+  return `
+    <div class="proj-item ${isRunning(p.path) ? 'running' : ''}" data-path="${esc(p.path)}" title="${esc(t('launch.row.title', { path: p.path, agent: agentName() }))}">
+      ${badge(p.types)}
+      <span class="proj-text">
+        <span class="proj-name">${esc(name)}</span>
+        ${p.branch ? `<span class="proj-branch">${esc(p.branch)}</span>` : ''}
+      </span>
+      <span class="proj-actions">
+        <button class="icon-btn" data-act="continue" title="${t('launch.continue.title', { agent: agentName() })}">${icon('history')}</button>
+        <button class="icon-btn" data-act="shell" title="${t('launch.shell.title')}">${icon('terminal')}</button>
+        <button class="icon-btn run" data-act="agent" title="${t('menu.startAgent', { agent: agentName() })}">${icon('play')}</button>
+      </span>
+    </div>`;
+}
+
+function group(key, title, count, body) {
+  const open = !state.closedGroups.has(key);
+  return `
+    <div class="group ${open ? 'open' : ''}" data-group="${esc(key)}">
+      <div class="group-head">${icon('chevron', 'chev')}<span>${esc(title)}</span><span class="count">${count ?? ''}</span></div>
+      <div class="group-body">${body}</div>
+    </div>`;
+}
+
+// ---------------------------------------------------------------- sidebar: one entry per pinned folder
+
+function renderPins() {
+  const el = $('#pin-list');
+  const roots = state.projects.roots;
+  if (!roots.length) {
+    el.innerHTML = `<div class="tabs-empty">${t('sb.noPins')}</div>`;
+    return;
+  }
+  el.innerHTML = roots.map((r) => {
+    const open = launcherOpen() && samePath(state.launcherScope, r.root);
+    return `
+      <div class="pin-item ${open ? 'open' : ''} ${r.missing ? 'missing' : ''}" data-root="${esc(r.root)}" title="${esc(t('sb.pin.title', { path: r.root }))}">
+        ${badge(r.self?.types)}
+        <span class="pin-name">${esc(r.name)}</span>
+        ${r.self?.branch ? `<span class="proj-branch">${esc(r.self.branch)}</span>` : ''}
+        <span class="pin-count">${r.projects.length || ''}</span>
+        ${icon('chevron', 'pin-chev')}
+      </div>`;
+  }).join('');
+}
+
+$('#pin-list').addEventListener('click', (e) => {
+  const pin = e.target.closest('.pin-item');
+  if (!pin) return;
+  if (launcherOpen() && samePath(state.launcherScope, pin.dataset.root)) closeLauncher();
+  else openLauncher(pin.dataset.root, pin);
+});
+
+$('#pin-list').addEventListener('contextmenu', (e) => {
+  const pin = e.target.closest('.pin-item');
+  if (pin) showMenu(e.clientX, e.clientY, folderMenu(pin.dataset.root));
+});
+
+function folderMenu(dir) {
+  const items = [
+    // with both agents on: every agent gets its start entry, then the ways to pick up a session
+    ...enabledAgents().map((a) => ({ label: t('menu.startAgent', { agent: agentName(a) }), icon: AGENTS[a].icon, action: () => launch(dir, 'agent', a) })),
+    ...enabledAgents().map((a) => ({ label: t('menu.continue', { agent: agentName(a) }), icon: 'history', action: () => launch(dir, 'continue', a) })),
+    ...enabledAgents().filter((a) => AGENTS[a].resumeArg).map((a) => ({ label: t('menu.resume', { agent: agentName(a) }), icon: 'history', action: () => launch(dir, 'resume', a) })),
+    { label: t('menu.openShell'), icon: 'terminal', action: () => launch(dir, 'shell') },
+    'sep',
+    { label: t('menu.editor'), icon: 'code', action: () => api.openEditor(dir) },
+    { label: t('menu.explorer'), icon: 'folder', action: () => api.openExplorer(dir) },
+    { label: t('menu.copyPath'), icon: 'copy', action: () => api.writeClipboard(dir) },
+    'sep',
+  ];
+  if (findPin(dir)) {
+    items.push({ label: t('menu.rescan'), icon: 'refresh', action: () => rescan() });
+    items.push({ label: t('menu.unpin'), icon: 'trash', danger: true, action: () => unpinFolder(dir) });
+  } else {
+    items.push({ label: t('sb.pinFolder'), icon: 'pin', action: () => pinFolders([dir]) });
+  }
+  return items;
+}
+
+// ---------------------------------------------------------------- dropdown content
+
+function scopeHead(scope) {
+  const p = scope.self || { path: scope.root, name: scope.name, types: [], branch: null };
+  return `
+    <div class="scope-head" data-path="${esc(p.path)}">
+      <div class="scope-title">
+        ${badge(p.types)}
+        <div class="scope-text">
+          <div class="scope-name">${esc(p.name)}</div>
+          <div class="scope-path">${esc(prettyPath(p.path))}${p.branch ? ' · ' + esc(p.branch) : ''}</div>
+        </div>
+      </div>
+      <div class="scope-actions">
+        <button class="scope-btn primary" data-act="agent">${icon(AGENTS[defaultAgent()].icon)}${t('launch.agentHere', { agent: agentName() })}</button>
+        <button class="scope-btn" data-act="continue" title="${t('launch.continue.title', { agent: agentName() })}">${icon('history')}${t('launch.continue')}</button>
+        <button class="scope-btn" data-act="shell">${icon('terminal')}Shell</button>
+      </div>
+    </div>`;
+}
+
+function renderProjects() {
+  const el = $('#project-groups');
+  const q = state.filter.trim();
+  const { roots } = state.projects;
+  const scope = state.launcherScope ? findPin(state.launcherScope) : null;
+  const pool = scope ? [scope.self, ...scope.projects].filter(Boolean) : allProjects();
+
+  if (q) {
+    const hits = pool
+      .map((p) => ({ p, m: fuzzy(q, p.rel || p.name) }))
+      .filter((x) => x.m)
+      .sort((a, b) => b.m.score - a.m.score);
+    el.innerHTML = hits.length ? hits.map((x) => projectRow(x.p, { showRel: true })).join('') : `<div class="group-empty">${t('launch.nothing')}</div>`;
+    return;
+  }
+
+  if (scope) {
+    let html = scopeHead(scope);
+    if (scope.missing) html += `<div class="group-missing">${t('launch.missing')}</div>`;
+    else if (scope.projects.length) html += `<div class="sub-label">${t('launch.inside')}</div>` + scope.projects.map((p) => projectRow(p, { showRel: true })).join('');
+    el.innerHTML = html;
+    return;
+  }
+
+  let html = '';
+  const recent = Object.entries(state.config.recent || {})
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5)
+    .map(([dir]) => findProject(dir) || { path: dir, name: basename(dir), types: [], branch: null });
+  if (recent.length) html += group('recent', t('launch.recent'), '', recent.map((p) => projectRow(p)).join(''));
+
+  for (const root of roots) {
+    const rows = [root.self ? projectRow({ ...root.self, name: t('launch.self', { name: root.name }) }) : '',
+      ...root.projects.map((p) => projectRow(p, { showRel: true }))].join('');
+    const body = root.missing ? `<div class="group-missing">${t('launch.missing')}</div>` : rows;
+    html += group('root:' + root.root, root.name, root.projects.length, body);
+  }
+
+  if (!roots.length) {
+    html += `<div class="group-empty" style="padding:12px 10px">${t('launch.empty')}</div>`;
+  }
+  el.innerHTML = html;
+}
+
+$('#project-groups').addEventListener('click', (e) => {
+  const head = e.target.closest('.group-head');
+  if (head) {
+    const g = head.parentElement;
+    const key = g.dataset.group;
+    g.classList.toggle('open');
+    if (g.classList.contains('open')) state.closedGroups.delete(key); else state.closedGroups.add(key);
+    localStorage.setItem('closedGroups', JSON.stringify([...state.closedGroups]));
+    return;
+  }
+  const row = e.target.closest('[data-path]');
+  if (!row) return;
+  const act = e.target.closest('[data-act]')?.dataset.act;
+  if (!act && row.classList.contains('scope-head')) return;
+  launch(row.dataset.path, act || 'agent');
+});
+
+$('#project-groups').addEventListener('contextmenu', (e) => {
+  const head = e.target.closest('.group-head');
+  if (head && head.parentElement.dataset.group.startsWith('root:')) {
+    showMenu(e.clientX, e.clientY, folderMenu(head.parentElement.dataset.group.slice(5)));
+    return;
+  }
+  const row = e.target.closest('[data-path]');
+  if (row) showMenu(e.clientX, e.clientY, folderMenu(row.dataset.path));
+});
+
+// act: agent (start), continue, resume or shell; agent: which one, the default unless chosen
+function launch(dir, act, agent = defaultAgent()) {
+  closeLauncher();
+  if (act === 'shell') return openTab({ cwd: dir, kind: 'shell' });
+  const a = AGENTS[agent];
+  const agentArgs = act === 'continue' ? a.continueArg : act === 'resume' ? a.resumeArg || '' : '';
+  return openTab({ cwd: dir, kind: agent, agentArgs });
+}
+
+// ---------------------------------------------------------------- the dropdown itself
+// Opened from "Neue Session" (everything) or from a pinned folder (scoped to that folder).
+
+const launcherOpen = () => !$('#launcher').classList.contains('hidden');
+
+function openLauncher(scope = null, anchorEl = null) {
+  const launcher = $('#launcher');
+  state.launcherScope = scope;
+  state.filter = '';
+  const input = $('#project-filter');
+  input.value = '';
+  input.placeholder = scope ? t('launch.searchIn', { name: findPin(scope)?.name || t('launch.folder') }) : t('launch.search');
+  launcher.classList.remove('hidden');
+  renderProjects();
+
+  const btn = $('#btn-launch');
+  btn.classList.toggle('open', !scope);
+  if (scope && anchorEl) {
+    // next to the sidebar, level with the pinned folder
+    const side = $('#sidebar').getBoundingClientRect();
+    const r = anchorEl.getBoundingClientRect();
+    const h = launcher.offsetHeight;
+    launcher.style.left = side.right + 6 + 'px';
+    launcher.style.top = Math.max(8, Math.min(r.top - 6, window.innerHeight - h - 8)) + 'px';
+  } else {
+    const anchor = btn.offsetParent ? btn : $('#btn-toggle-sidebar');
+    const r = anchor.getBoundingClientRect();
+    launcher.style.left = Math.max(8, r.left) + 'px';
+    launcher.style.top = r.bottom + 6 + 'px';
+  }
+  renderPins();
+  input.focus();
+}
+
+function closeLauncher() {
+  if (!launcherOpen()) return;
+  $('#launcher').classList.add('hidden');
+  $('#btn-launch').classList.remove('open');
+  state.launcherScope = null;
+  renderPins();
+  activeTab()?.term.focus();
+}
+
+const toggleLauncher = () => (launcherOpen() && !state.launcherScope ? closeLauncher() : openLauncher());
+
+$('#project-filter').addEventListener('input', (e) => { state.filter = e.target.value; renderProjects(); });
+$('#project-filter').addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (e.target.value) { e.target.value = ''; state.filter = ''; renderProjects(); } else closeLauncher();
+    e.stopPropagation();
+  }
+  if (e.key === 'Enter') {
+    const first = $('#project-groups [data-path]');
+    if (first) launch(first.dataset.path, e.altKey ? 'continue' : e.shiftKey ? 'shell' : 'agent');
+  }
+});
+document.addEventListener('mousedown', (e) => {
+  if (launcherOpen() && !e.target.closest('#launcher, #btn-launch, .pin-item, #ctxmenu')) closeLauncher();
+});
+
+// ---------------------------------------------------------------- pin management
+
+async function rescan() {
+  state.projects = await api.scanProjects();
+  renderPins();
+  if (launcherOpen()) renderProjects();
+  renderWelcome();
+}
+
+async function pinFolders(dirs) {
+  if (!dirs) dirs = await api.pickFolders();
+  if (!dirs.length) return;
+  const roots = [...state.config.roots];
+  for (const d of dirs) if (!roots.some((r) => samePath(r, d))) roots.push(d);
+  await setConfig({ roots });
+  await rescan();
+  renderRootsList();
+}
+
+async function unpinFolder(dir) {
+  await setConfig({ roots: state.config.roots.filter((r) => !samePath(r, dir)) });
+  await rescan();
+  renderRootsList();
+}
+
+// ================================================================ top bar & welcome
+
+function updateTopbar() {
+  const tab = activeTab();
+  const hasTab = !!tab;
+  $('#location').classList.toggle('hidden', !hasTab);
+  document.querySelectorAll('.top-actions .icon-btn').forEach((b) => { b.disabled = !hasTab; b.style.opacity = hasTab ? '' : '0.35'; });
+  if (!tab) { $('#git-pill').classList.add('hidden'); $('#git-diff').classList.add('hidden'); return; }
+
+  $('#loc-kind').innerHTML = icon(kindIcon(tab.kind));
+  $('#loc-kind').className = isAgent(tab.kind) ? tab.kind : '';
+  const parts = prettyPath(tab.cwd).split(/[\\/]/).filter(Boolean);
+  $('#loc-path').innerHTML = `<span dir="ltr">${parts.map((p, i) =>
+    `<span class="seg ${i === parts.length - 1 ? 'last' : ''}">${esc(p)}</span>`).join('<span class="sep">/</span>')}</span>`;
+  $('#location').title = `${tab.cwd}\n${t('top.explorer')}`;
+
+  const g = tab.git;
+  $('#git-pill').classList.toggle('hidden', !g?.branch);
+  $('#git-diff').classList.toggle('hidden', !g?.changed);
+  if (g?.changed) {
+    $('#diff-files').textContent = g.changed;
+    $('#diff-add').textContent = `+${g.added}`;
+    $('#diff-del').textContent = `−${g.deleted}`;
+    $('#git-diff').title = t('git.diff', { n: g.changed, a: g.added, d: g.deleted });
+  }
+  if (g?.branch) {
+    $('#git-branch').textContent = g.branch;
+    $('#git-sync').textContent = [g.ahead ? `↑${g.ahead}` : '', g.behind ? `↓${g.behind}` : ''].filter(Boolean).join(' ');
+    $('#git-pill').title = t('git.branch', { branch: g.branch }) + (g.changed ? t('git.changed', { n: g.changed }) : t('git.clean'))
+      + (g.ahead ? t('git.ahead', { n: g.ahead }) : '') + (g.behind ? t('git.behind', { n: g.behind }) : '');
+  }
+}
+
+function renderWelcome() {
+  const recent = Object.entries(state.config.recent || {}).sort((a, b) => b[1] - a[1]).map(([d]) => d);
+  const projects = allProjects();
+  let cards = recent.map((d) => findProject(d) || { path: d, name: basename(d), types: [], branch: null });
+  if (cards.length < 6) {
+    for (const p of projects) if (cards.length < 6 && !cards.some((c) => samePath(c.path, p.path))) cards.push(p);
+  }
+  cards = cards.slice(0, 6);
+  $('#welcome-recent').innerHTML = cards.map((p) => `
+    <div class="recent-card" data-path="${esc(p.path)}">
+      <div class="rc-name">${badge(p.types)}<span>${esc(p.name)}</span></div>
+      <div class="rc-path"><span dir="ltr">${esc(prettyPath(p.path))}${p.branch ? ' · ' + esc(p.branch) : ''}</span></div>
+    </div>`).join('');
+  $('#welcome-empty').classList.toggle('hidden', cards.length > 0);
+}
+
+$('#welcome-recent').addEventListener('click', (e) => {
+  const card = e.target.closest('.recent-card');
+  if (card) launch(card.dataset.path, 'agent');
+});
+
+// ================================================================ command palette
+
+function fuzzy(query, text) {
+  const q = query.toLowerCase().replace(/\s+/g, '');
+  const s = text.toLowerCase();
+  let qi = 0;
+  let score = 0;
+  let last = -2;
+  const idx = [];
+  for (let i = 0; i < s.length && qi < q.length; i++) {
+    if (s[i] !== q[qi]) continue;
+    score += i === last + 1 ? 3 : 1;
+    if (i === 0 || /[\s\-_/\\.]/.test(s[i - 1])) score += 2;
+    idx.push(i);
+    last = i;
+    qi++;
+  }
+  return qi === q.length ? { score: score - s.length * 0.01, idx } : null;
+}
+
+function highlight(text, idx) {
+  if (!idx) return esc(text);
+  const set = new Set(idx);
+  return [...text].map((c, i) => (set.has(i) ? `<mark>${esc(c)}</mark>` : esc(c))).join('');
+}
+
+let paletteItems = [];
+let paletteSel = 0;
+
+function paletteSource() {
+  const items = [];
+  for (const tab of state.tabs) {
+    items.push({
+      kind: 'session', title: tabLabel(tab), sub: prettyPath(tab.cwd), icon: kindIcon(tab.kind),
+      run: () => activateTab(tab.id),
+    });
+  }
+  const recentMap = state.config.recent || {};
+  const projects = allProjects().sort((a, b) => (recentMap[b.path] || 0) - (recentMap[a.path] || 0));
+  for (const p of projects) {
+    items.push({
+      kind: 'project', title: p.rel || p.name, sub: prettyPath(p.path) + (p.branch ? ` · ${p.branch}` : ''), icon: 'folder',
+      dir: p.path, run: (mod) => launch(p.path, mod),
+    });
+  }
+  const cmds = [
+    [t('pal.cmd.shellHome'), 'terminal', () => openTab({ cwd: state.appInfo.home, kind: 'shell' })],
+    [t('pal.cmd.pin'), 'pin', () => pinFolders()],
+    [t('pal.cmd.rescan'), 'refresh', rescan],
+    [t('pal.cmd.settings'), 'settings', openSettings],
+    [t('pal.cmd.sidebar'), 'sidebar', toggleSidebar],
+  ];
+  for (const [title, ic, run] of cmds) items.push({ kind: 'command', title, icon: ic, run });
+  for (const th of THEMES) items.push({ kind: 'theme', title: t('pal.theme', { name: themeName(th) }), icon: 'palette', run: () => selectTheme(th.id) });
+  for (const b of BACKGROUNDS) items.push({ kind: 'background', title: t('pal.background', { name: t('bg.' + b.id) }), icon: 'palette', run: () => selectBackground(b.id) });
+  return items;
+}
+
+function openPalette() {
+  $('#palette').classList.remove('hidden');
+  const input = $('#palette-input');
+  input.value = '';
+  renderPalette();
+  input.focus();
+}
+
+function closePalette() {
+  $('#palette').classList.add('hidden');
+  activeTab()?.term.focus();
+}
+
+function renderPalette() {
+  const q = $('#palette-input').value.trim();
+  const source = paletteSource();
+  if (q) {
+    paletteItems = source
+      .map((it) => ({ ...it, m: fuzzy(q, it.title) }))
+      .filter((it) => it.m)
+      .sort((a, b) => b.m.score - a.m.score)
+      .slice(0, 60);
+  } else {
+    paletteItems = source.filter((it) => it.kind !== 'theme' && it.kind !== 'background').slice(0, 40);
+  }
+  paletteSel = 0;
+  drawPalette();
+}
+
+function drawPalette() {
+  $('#palette-list').innerHTML = paletteItems.map((it, i) => `
+    <li class="pal-item ${i === paletteSel ? 'sel' : ''}" data-i="${i}">
+      <span class="pal-icon">${icon(it.icon)}</span>
+      <span class="pal-title">${highlight(it.title, it.m?.idx)}</span>
+      <span class="pal-sub">${esc(it.sub || '')}</span>
+      <span class="pal-tag">${esc(t('pal.kind.' + it.kind))}</span>
+    </li>`).join('') || `<li class="pal-item"><span class="pal-sub">${t('pal.none')}</span></li>`;
+  $('#palette-list .sel')?.scrollIntoView({ block: 'nearest' });
+}
+
+function runPaletteItem(i, mod) {
+  const it = paletteItems[i];
+  if (!it) return;
+  closePalette();
+  it.run(mod);
+}
+
+$('#palette-input').addEventListener('input', renderPalette);
+$('#palette-input').addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { e.preventDefault(); closePalette(); }
+  else if (e.key === 'ArrowDown') { e.preventDefault(); paletteSel = Math.min(paletteItems.length - 1, paletteSel + 1); drawPalette(); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); paletteSel = Math.max(0, paletteSel - 1); drawPalette(); }
+  else if (e.key === 'Enter') {
+    e.preventDefault();
+    runPaletteItem(paletteSel, e.altKey ? 'continue' : e.shiftKey ? 'shell' : 'agent');
+  }
+  e.stopPropagation();
+});
+$('#palette-list').addEventListener('click', (e) => {
+  const li = e.target.closest('[data-i]');
+  if (li) runPaletteItem(Number(li.dataset.i), 'agent');
+});
+$('#palette').addEventListener('mousedown', (e) => { if (e.target.id === 'palette') closePalette(); });
+
+// ================================================================ agents
+
+// Everything that names the agents outside the sessions: the buttons in the top bar, the switch in
+// the launcher (only with both on), the welcome hints and the palette footer.
+function renderAgentUI() {
+  const on = enabledAgents();
+  const def = defaultAgent();
+  $('#here-agents').innerHTML = on.map((a) => `<button class="icon-btn" data-agent="${a}"
+    title="${esc(t('top.agentHere', { agent: agentName(a) }) + (a === def ? ` (${t('key.ctrlShiftN')})` : ''))}">${icon(AGENTS[a].icon)}</button>`).join('');
+  const sw = $('#agent-switch');
+  sw.classList.toggle('hidden', on.length < 2);
+  sw.innerHTML = on.length < 2 ? '' : on.map((a) => `<button class="${a === def ? 'on' : ''}" data-agent="${a}"
+    title="${esc(t('launch.agentSwitch', { agent: AGENTS[a].full }))}" aria-pressed="${a === def}">${icon(AGENTS[a].icon)}</button>`).join('');
+  $('#welcome-lead').textContent = t('welcome.lead', { agent: agentName(def) });
+  $('#welcome-k-agent').textContent = t('welcome.k.agent', { agent: agentName(def) });
+  $('#pal-k-agent').textContent = t('pal.k.agent', { agent: agentName(def) });
+}
+
+function renderAgentSettings() {
+  const on = enabledAgents();
+  const def = defaultAgent();
+  const c = state.config;
+  $('#agent-cards').innerHTML = Object.values(AGENTS).map((a) => {
+    const active = on.includes(a.id);
+    const locked = active && on.length === 1;
+    return `<button class="agent-card ${a.id} ${active ? 'on' : ''}" data-agent="${a.id}" aria-pressed="${active}"
+      ${locked ? `title="${esc(t('set.agent.last'))}"` : ''}>
+      <span class="tab-avatar">${icon(a.icon)}</span>
+      <span class="agent-card-name">${a.full}</span>
+      <span class="agent-check">${active ? icon('check') : ''}</span>
+    </button>`;
+  }).join('');
+  $('#row-default-agent').classList.toggle('hidden', on.length < 2);
+  $('#set-default-agent').innerHTML = on.map((a) => `<option value="${a}" ${a === def ? 'selected' : ''}>${AGENTS[a].full}</option>`).join('');
+  $('#agent-settings').innerHTML = on.map((a) => `
+    <label class="row"><span>${esc(t('set.cmd', { agent: AGENTS[a].full }))}</span><input type="text" data-agent-cmd="${a}" value="${esc(c[a + 'Command'] || AGENTS[a].command)}" spellcheck="false"></label>
+    <label class="row"><span>${esc(t('set.args', { agent: AGENTS[a].full }))}</span><input type="text" data-agent-args="${a}" value="${esc(c[a + 'Args'] || '')}" placeholder="${esc(t('set.args.ph'))}" spellcheck="false"></label>`).join('');
+  if (on.includes('opencode')) {
+    $('#agent-settings').insertAdjacentHTML('beforeend', `
+    <label class="row"><span>${esc(t('set.ocTheme'))}</span><input type="checkbox" id="set-oc-theme" ${c.opencodeTernTheme !== false ? 'checked' : ''}></label>`);
+  }
+  $('#agent-tips').innerHTML = on.filter((a) => a !== 'opencode' || c.opencodeTernTheme === false)
+    .map((a) => `<p class="muted small">${t('set.tip.' + a)}</p>`).join('');
+}
+
+// After switching agents on/off or changing the default: redraw everything that names them.
+function agentsChanged() {
+  renderAgentUI();
+  renderAgentSettings();
+  renderProjects();
+  renderThemeGrid();
+}
+
+// ================================================================ settings
+
+// Own themes come from JSON files (see main.js); they follow the built-in ones and update live.
+const BUILTIN_THEMES = THEMES.slice();
+let brokenThemes = [];
+function setCustomThemes(list) {
+  const ok = list.filter((t) => !t.error).map((t) => ({ ...t, selection: t.selection || mix(t.bg, t.fg, 0.22) }));
+  brokenThemes = list.filter((t) => t.error);
+  window.THEMES = BUILTIN_THEMES.concat(ok);
+}
+api.onThemesChanged((list) => {
+  setCustomThemes(list);
+  applyTheme();
+  renderThemeGrid();
+  renderBgOptions();
+});
+
+function renderThemeGrid() {
+  const agent = AGENTS[defaultAgent()];
+  $('#theme-own-hint').textContent = t('set.themes.hint', { agent: agent.name });
+  $('#btn-theme-agent').innerHTML = `${icon(kindIcon(defaultAgent()))}<span>${esc(t('set.themes.create', { agent: agent.name }))}</span>`;
+  $('#theme-grid').innerHTML = THEMES.map((t) => `
+    <div class="theme-card ${t.id === state.config.theme ? 'selected' : ''}" data-theme="${t.id}" style="background:${t.bg};color:${t.fg}">
+      <div class="tc-prompt"><span style="color:${t.ansi[2]}">~/projekt</span> <span style="color:${t.ansi[5]}">main</span> <span style="color:${t.accent}">❯</span> ${AGENTS[defaultAgent()].command}</div>
+      <div class="tc-swatches">${t.ansi.slice(1, 7).map((c) => `<span style="background:${c}"></span>`).join('')}</div>
+      <div class="tc-name">${esc(themeName(t))}${t.custom ? `<span class="tc-own">${esc(window.t('set.themes.own'))}</span>` : ''}</div>
+    </div>`).join('') + brokenThemes.map((b) => `
+    <div class="theme-card broken" title="${esc(window.t('set.themes.brokenHint'))}">
+      <div class="tc-name">${esc(b.file)}</div><div class="tc-broken">${esc(window.t('set.themes.broken'))}</div>
+    </div>`).join('');
+}
+
+function selectTheme(id) {
+  setConfig({ theme: id });
+  applyTheme();
+  renderThemeGrid();
+  renderBgOptions();
+  renderProjects();
+  renderWelcome();
+}
+
+function renderRootsList() {
+  const roots = state.config.roots;
+  const el = $('#roots-list');
+  el.innerHTML = roots.map((r, i) => `
+    <div class="root-row"><span class="label" title="${esc(r)}">${esc(r)}</span>
+    <button class="icon-btn" data-remove="${i}" title="${t('set.unpin')}">${icon('trash')}</button></div>`).join('')
+    + `<div style="display:flex;gap:6px;margin-top:8px">
+        <button class="ghost-btn" data-add="1">${icon('pin')}${t('sb.pinFolder')}</button></div>`;
+  el.onclick = (e) => {
+    const rm = e.target.closest('[data-remove]');
+    if (rm) unpinFolder(roots[Number(rm.dataset.remove)]);
+    if (e.target.closest('[data-add]')) pinFolders();
+  };
+}
+
+function openSettings() {
+  const c = state.config;
+  $('#set-language').value = window.LANG;
+  renderThemeGrid();
+  renderBgOptions();
+  renderRootsList();
+  $('#set-opacity').value = c.opacity;
+  $('#out-opacity').textContent = Math.round(c.opacity * 100) + '%';
+  $('#set-material').value = c.material;
+  $('#set-font').value = c.fontFamily;
+  $('#set-font-size').value = c.fontSize;
+  $('#set-cursor').value = c.cursorStyle;
+  $('#set-shell').value = c.shell;
+  renderAgentSettings();
+  $('#set-editor').value = c.editorCommand;
+  $('#set-depth').value = c.scanDepth;
+  $('#set-all-subfolders').checked = c.listAllSubfolders;
+  $('#set-pretty-prompt').checked = c.prettyPrompt;
+  $('#set-desktop-notify').checked = c.desktopNotify;
+  $('#settings').classList.remove('hidden');
+}
+
+function closeSettings() {
+  $('#settings').classList.add('hidden');
+  activeTab()?.term.focus();
+}
+
+// Switches the whole UI language at once; nothing needs a restart.
+function setLanguage(lang) {
+  window.LANG = lang === 'en' ? 'en' : 'de';
+  setConfig({ language: window.LANG });
+  applyI18n();
+  renderAgentUI();
+  renderUpdateChip();
+  if (!$('#settings').classList.contains('hidden')) renderAgentSettings();
+  renderTabs();
+  renderPins();
+  renderProjects();
+  renderWelcome();
+  updateTopbar();
+  renderThemeGrid();
+  renderBgOptions();
+  renderRootsList();
+  $('#project-filter').placeholder = state.launcherScope
+    ? t('launch.searchIn', { name: findPin(state.launcherScope)?.name || t('launch.folder') }) : t('launch.search');
+}
+
+function bindSettings() {
+  $('#set-language').addEventListener('change', (e) => setLanguage(e.target.value));
+  $('#btn-theme-folder').addEventListener('click', () => api.openThemes());
+  $('#btn-theme-agent').addEventListener('click', async () => {
+    closeSettings();
+    launch(await api.themesDir(), 'agent');
+  });
+  $('#theme-grid').addEventListener('click', (e) => {
+    const card = e.target.closest('[data-theme]');
+    if (card) selectTheme(card.dataset.theme);
+  });
+  $('#set-opacity').addEventListener('input', (e) => {
+    const opacity = Number(e.target.value);
+    $('#out-opacity').textContent = Math.round(opacity * 100) + '%';
+    state.config.opacity = opacity;
+    applyTheme();
+  });
+  $('#set-opacity').addEventListener('change', (e) => setConfig({ opacity: Number(e.target.value) }));
+  $('#bg-options').addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-bg]');
+    if (chip) selectBackground(chip.dataset.bg);
+  });
+  $('#btn-pick-image').addEventListener('click', async (e) => {
+    e.preventDefault();
+    const file = await api.pickImage();
+    if (!file) return;
+    await setConfig({ bgImage: file, background: 'image' });
+    applyBackground();
+    renderBgOptions();
+  });
+  for (const [id, key, unit, scale] of [['#set-bg-dim', 'bgImageDim', '%', 100], ['#set-bg-blur', 'bgImageBlur', 'px', 1]]) {
+    $(id).addEventListener('input', (e) => {
+      state.config[key] = Number(e.target.value);
+      $(id.replace('set-', 'out-')).textContent = Math.round(state.config[key] * scale) + unit;
+      applyBackground();
+    });
+    $(id).addEventListener('change', (e) => setConfig({ [key]: Number(e.target.value) }));
+  }
+  $('#set-material').addEventListener('change', (e) => setConfig({ material: e.target.value }));
+  const applyTermOption = (key, value) => {
+    for (const tab of state.tabs) { tab.term.options[key] = value; scheduleFit(tab); }
+  };
+  $('#set-font').addEventListener('change', (e) => {
+    const fontFamily = e.target.value.trim() || 'Hack';
+    setConfig({ fontFamily });
+    applyTermOption('fontFamily', termOptions().fontFamily);
+    applyTheme();
+  });
+  $('#set-font-size').addEventListener('change', (e) => {
+    const fontSize = Math.min(28, Math.max(9, Number(e.target.value) || 16));
+    setConfig({ fontSize });
+    applyTermOption('fontSize', fontSize);
+  });
+  $('#set-cursor').addEventListener('change', (e) => { setConfig({ cursorStyle: e.target.value }); applyTermOption('cursorStyle', e.target.value); });
+  $('#set-shell').addEventListener('change', (e) => setConfig({ shell: e.target.value }));
+  $('#agent-cards').addEventListener('click', (e) => {
+    const card = e.target.closest('[data-agent]');
+    if (!card) return;
+    const id = card.dataset.agent;
+    const on = enabledAgents();
+    if (on.includes(id) && on.length === 1) return; // the last one stays on
+    setConfig({ agents: on.includes(id) ? on.filter((a) => a !== id) : [...on, id] });
+    agentsChanged();
+  });
+  $('#set-default-agent').addEventListener('change', (e) => { setConfig({ defaultAgent: e.target.value }); agentsChanged(); });
+  $('#agent-settings').addEventListener('change', (e) => {
+    const { agentCmd, agentArgs } = e.target.dataset;
+    if (agentCmd) setConfig({ [agentCmd + 'Command']: e.target.value.trim() || AGENTS[agentCmd].command });
+    if (agentArgs) setConfig({ [agentArgs + 'Args']: e.target.value.trim() });
+    if (e.target.id === 'set-oc-theme') { setConfig({ opencodeTernTheme: e.target.checked }); renderAgentSettings(); }
+  });
+  $('#set-editor').addEventListener('change', (e) => setConfig({ editorCommand: e.target.value.trim() || 'code' }));
+  $('#set-depth').addEventListener('change', async (e) => {
+    await setConfig({ scanDepth: Math.min(5, Math.max(1, Number(e.target.value) || 2)) });
+    rescan();
+  });
+  $('#set-pretty-prompt').addEventListener('change', (e) => setConfig({ prettyPrompt: e.target.checked }));
+  $('#set-desktop-notify').addEventListener('change', (e) => setConfig({ desktopNotify: e.target.checked }));
+  $('#set-all-subfolders').addEventListener('change', async (e) => {
+    await setConfig({ listAllSubfolders: e.target.checked });
+    rescan();
+  });
+  $('#btn-close-settings').addEventListener('click', closeSettings);
+  $('#settings').addEventListener('mousedown', (e) => { if (e.target.id === 'settings') closeSettings(); });
+}
+
+// ================================================================ context menu
+
+function showMenu(x, y, items) {
+  const menu = $('#ctxmenu');
+  menu.innerHTML = items.map((it, i) => (it === 'sep' ? '<div class="ctx-sep"></div>'
+    : it.type === 'colors' ? colorRow(it, i)
+      : `<div class="ctx-item ${it.danger ? 'danger' : ''}" data-i="${i}">${icon(it.icon)}<span>${esc(it.label)}</span></div>`)).join('');
+  menu.classList.remove('hidden');
+  const { innerWidth: w, innerHeight: h } = window;
+  const r = menu.getBoundingClientRect();
+  menu.style.left = Math.min(x, w - r.width - 8) + 'px';
+  menu.style.top = Math.min(y, h - r.height - 8) + 'px';
+  menu.onclick = (e) => {
+    const sw = e.target.closest('[data-color]');
+    if (sw) { hideMenu(); items[Number(sw.dataset.row)].pick(sw.dataset.color || null); return; }
+    const el = e.target.closest('[data-i]');
+    if (!el) return;
+    hideMenu();
+    items[Number(el.dataset.i)].action();
+  };
+}
+
+// a row of color dots; the first one (struck through) removes the color
+function colorRow(it, i) {
+  const dots = [{ id: '' }, ...TAB_COLORS].map((c) => {
+    const col = c.id ? tabColor(c.id) : '';
+    const sel = (it.value || '') === c.id;
+    return `<button class="ctx-dot ${c.id ? '' : 'none'} ${sel ? 'selected' : ''}" data-row="${i}" data-color="${c.id}" title="${t('color.' + (c.id || 'none'))}" aria-label="${t('color.' + (c.id || 'none'))}" ${col ? `style="--dc:${col}"` : ''}></button>`;
+  }).join('');
+  return `<div class="ctx-colors">${dots}</div>`;
+}
+
+function hideMenu() { $('#ctxmenu').classList.add('hidden'); }
+document.addEventListener('mousedown', (e) => { if (!e.target.closest('#ctxmenu')) hideMenu(); });
+window.addEventListener('blur', hideMenu);
+
+// ================================================================ sidebar resize
+
+function bindResizer() {
+  const handle = $('#sidebar-resizer');
+  handle.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    handle.classList.add('active');
+    const move = (ev) => {
+      const w = Math.min(520, Math.max(210, ev.clientX));
+      state.config.sidebarWidth = w;
+      document.documentElement.style.setProperty('--sidebar-w', w + 'px');
+    };
+    const up = () => {
+      handle.classList.remove('active');
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+      setConfig({ sidebarWidth: state.config.sidebarWidth });
+      const tab = activeTab();
+      if (tab) scheduleFit(tab);
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  });
+}
+
+// ================================================================ init
+
+async function init() {
+  let customThemes;
+  [state.config, state.appInfo, customThemes] = await Promise.all([api.getConfig(), api.appInfo(), api.listThemes()]);
+  setCustomThemes(customThemes);
+  await Promise.all(['400', '700'].map((w) => document.fonts.load(`${w} 16px Hack`).catch(() => {})));
+  window.LANG = state.config.language === 'en' ? 'en' : 'de';
+  applyI18n();
+  hydrateIcons();
+  applyTheme();
+  bindSettings();
+  bindResizer();
+
+  $('#btn-new-shell').addEventListener('click', () => openTab({ cwd: hereDir() || state.appInfo.home, kind: 'shell' }));
+  $('#btn-add-pin').addEventListener('click', () => pinFolders());
+  $('#btn-add-root').addEventListener('click', () => pinFolders());
+  $('#btn-welcome-add-root').addEventListener('click', () => pinFolders());
+  $('#btn-rescan').addEventListener('click', rescan);
+  $('#btn-settings').addEventListener('click', openSettings);
+  $('#btn-launch').addEventListener('click', toggleLauncher);
+  $('#btn-palette').addEventListener('click', openPalette);
+  $('#btn-toggle-sidebar').addEventListener('click', toggleSidebar);
+  $('#here-agents').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-agent]');
+    if (b && hereDir()) openTab({ cwd: hereDir(), kind: b.dataset.agent });
+  });
+  $('#agent-switch').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-agent]');
+    if (b) { setConfig({ defaultAgent: b.dataset.agent }); agentsChanged(); }
+  });
+  $('#btn-here-shell').addEventListener('click', () => hereDir() && openTab({ cwd: hereDir(), kind: 'shell' }));
+  $('#btn-here-editor').addEventListener('click', () => hereDir() && api.openEditor(hereDir()));
+  $('#btn-here-explorer').addEventListener('click', () => hereDir() && api.openExplorer(hereDir()));
+  $('#location').addEventListener('click', () => hereDir() && api.openExplorer(hereDir()));
+
+  renderAgentUI();
+  renderTabs();
+  updateTopbar();
+  await rescan();
+}
+
+init();

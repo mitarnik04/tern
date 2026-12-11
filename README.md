@@ -1,0 +1,122 @@
+# Tern
+
+A calm terminal for coding agents on Windows. Tern runs **Claude Code** and **OpenCode** in tabs next to a
+project sidebar, shows which session is working or waiting for you, and keeps out of the way of the agents
+themselves: they draw their own UI, Tern does everything around it.
+
+Windows 10/11, x64. Built with Electron, xterm.js (WebGL) and node-pty (ConPTY).
+
+## Install
+
+1. Download `Tern-Setup-x.y.z.exe` from the [latest release](https://github.com/mitarnik04/tern/releases/latest).
+2. Run it. The installer asks for the language (English or German) and installs for your user only,
+   so no admin rights are needed.
+3. Windows SmartScreen may warn that the app is unrecognized, because the installer isn't code-signed.
+   Click **More info → Run anyway**.
+
+You need the agents themselves installed and on your `PATH`:
+
+```powershell
+npm install -g @anthropic-ai/claude-code   # Claude Code
+npm install -g opencode-ai                 # OpenCode
+```
+
+## Updates
+
+Tern checks GitHub for a new release on start and every few hours. A new version downloads in the
+background; when it's ready, an **Install update** chip appears in the top bar. Click it to restart into the
+new version, or ignore it and the update installs the next time you quit Tern.
+
+## Agents
+
+Open **Settings → Agents** and turn on Claude Code, OpenCode or both.
+
+- With one agent, every "start" button and shortcut uses it.
+- With both, the small switch in the project search (and the setting *Default agent*) decides which one a
+  click starts. Right-click menus always offer both.
+- Command and extra arguments per agent are configurable, e.g. `--model …`.
+
+Tern shows in the sidebar when a session is working (spinner), done, or needs your attention (yellow dot),
+and can raise a Windows notification.
+
+- **Claude Code:** in `/config`, set *Notifications* to `iterm2_with_bell`. Pick *Theme: Dark mode (ANSI colors
+  only)* to have Claude use the colors of your Tern theme.
+- **OpenCode:** works without setup. Tern passes OpenCode a small plugin for the status and an extra theme
+  called `tern`, generated from your Tern theme and selected automatically. A theme picked with `/themes` lasts
+  for that session. To use your own theme (or theme file) every time, turn off *OpenCode uses the Tern theme* in
+  the settings; nothing else in your OpenCode config is touched.
+
+## Using Tern
+
+- **New session ▾** lists all projects (search, recent, pinned folders).
+- **Pinned** folders each have their own menu: start an agent, continue the last conversation, or open a shell,
+  in the folder or in one of the projects found below it. `+` pins folders; right-click → *Unpin* removes them.
+- **Sessions** shows the open tabs. Double-click a name to rename it; right-click for more.
+- The footer under the terminal shows the git branch, changed files with `+added −deleted` lines, and the
+  folder (click it to open Explorer).
+- Drop files on the terminal to paste their paths. An image on the clipboard goes straight to the agent with Ctrl+V.
+
+| Key | Action |
+|---|---|
+| Ctrl+Shift+O | Project menu |
+| Ctrl+Shift+P | Quick open (projects, sessions, commands, themes, backgrounds) |
+| Ctrl+Shift+N | Agent session in the current folder |
+| Ctrl+Shift+T | Shell in the current folder |
+| Ctrl+Shift+W | Close session |
+| Ctrl+Tab / Ctrl+1…9 | Switch session |
+| Ctrl+Shift+B | Toggle sidebar |
+| Ctrl+, | Settings |
+| Ctrl+= / Ctrl+- / Ctrl+0 | Font size |
+| Shift+Enter | New line in the agent's prompt |
+| Ctrl+C (with selection) / Ctrl+V | Copy / paste |
+| F12 | DevTools |
+
+## Custom themes
+
+Own themes are JSON files in `%APPDATA%\Tern\themes`. You don't have to write them by hand: in **Settings → Theme**,
+click **Create a theme with …** to start your agent in that folder and describe the mood, or say "like Dusk, but
+with a green accent". The folder holds a guide (`AGENTS.md`) and the built-in themes as templates (`builtin/`),
+so the agent knows the format. Every saved change shows up in Tern right away.
+
+Settings are stored in `%APPDATA%\Tern\config.json`.
+
+## Development
+
+```powershell
+git clone https://github.com/mitarnik04/tern.git
+cd tern
+npm install
+npm start
+```
+
+`npm install` also runs `scripts/prune.js` (removes node-pty files Windows x64 doesn't need) and
+`scripts/patch-xterm.js` (fixes two rendering bugs in the xterm.js WebGL renderer).
+
+- `main.js`: window, terminals (node-pty), git status, project scan, settings, updates
+- `preload.js`: the bridge between window and main process
+- `shell/integration.ps1`: PowerShell integration (current folder, command blocks, optional prompt)
+- `shell/opencode-plugin.js`: reports OpenCode's status to Tern
+- `src/`: the UI (`renderer.js`, `styles.css`, `themes.js`, `agents.js`, `icons.js`, `i18n.js` with all texts in English and German)
+- `assets/`: app icon and the fonts Hack (terminal) and Inter (UI), each with its license in `assets/fonts/`
+- `build/installer.nsh`: installer additions (language choice, credit line)
+
+`npm run dist` builds the installer into `dist/` without publishing it.
+
+### Releasing
+
+```powershell
+npm version patch          # or minor / major: bumps package.json and creates the tag
+git push --follow-tags
+```
+
+Pushing the tag starts the *Release* workflow, which builds the installer and publishes it as a GitHub
+release. Installed copies pick it up on their next update check.
+
+## Contributing
+
+Issues and pull requests are welcome. Changes reach `master` only through a pull request that the maintainer
+reviews and merges.
+
+## License
+
+[MIT](LICENSE). Fonts: Hack (MIT/Bitstream Vera) and Inter (SIL OFL 1.1), see `assets/fonts/`.

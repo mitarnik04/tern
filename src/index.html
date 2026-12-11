@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: file:;">
+  <title>Tern</title>
+  <link rel="stylesheet" href="../node_modules/@xterm/xterm/css/xterm.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- background layer behind sidebar and terminal (see applyBackground in renderer.js) -->
+  <div id="bg-layer" aria-hidden="true"></div>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <filter id="goo"><feGaussianBlur stdDeviation="16"/><feColorMatrix values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -9"/></filter>
+  </svg>
+  <div id="app">
+    <aside id="sidebar">
+      <div class="sb-brand drag">
+        <svg class="brand-mark" viewBox="0 0 96 96" aria-hidden="true"><path d="M8 40 C24 36 38 40 47 52 C56 36 70 26 90 20 C76 30 64 44 56 58 L62 76 L53 66 L46 78 L47 60 C38 50 24 44 8 40 Z"/></svg>
+        <span class="brand-name">Tern</span>
+      </div>
+
+      <div class="sb-launch">
+        <button class="launch-btn" id="btn-launch" data-i18n-title="sb.newSession.title">
+          <span data-icon="plus"></span>
+          <span data-i18n="sb.newSession"></span>
+          <span class="spacer"></span>
+          <span class="launch-chev" data-icon="chevron-down"></span>
+        </button>
+      </div>
+
+      <section class="sb-section" id="pins-section">
+        <div class="sb-heading">
+          <span data-i18n="sb.pinned"></span>
+          <span class="sb-heading-actions"><button class="icon-btn" id="btn-add-pin" data-i18n-title="sb.pinFolder" data-icon="plus"></button></span>
+        </div>
+        <div id="pin-list"></div>
+      </section>
+
+      <section class="sb-section sb-grow" id="sessions-section">
+        <div class="sb-heading">
+          <span data-i18n="sb.sessions"></span>
+          <span class="count" id="tab-count"></span>
+        </div>
+        <ul id="tab-list" class="list"></ul>
+      </section>
+
+      <div class="sb-footer">
+        <button class="ghost-btn" id="btn-new-shell" data-i18n-title="sb.newShell.title"><span data-icon="terminal"></span>Shell</button>
+        <span class="spacer"></span>
+        <button class="icon-btn" id="btn-palette" data-i18n-title="sb.palette.title" data-icon="search"></button>
+        <button class="icon-btn" id="btn-settings" data-i18n-title="sb.settings.title" data-icon="settings"></button>
+      </div>
+    </aside>
+
+    <div id="sidebar-resizer"></div>
+
+    <main id="main">
+      <header id="topbar" class="drag">
+        <button class="icon-btn no-drag" id="btn-toggle-sidebar" data-i18n-title="top.toggleSidebar" data-icon="sidebar"></button>
+        <span class="spacer"></span>
+        <button id="update-chip" class="no-drag hidden"><span data-icon="download"></span><span id="update-label"></span></button>
+        <div class="top-actions no-drag">
+          <span id="here-agents" class="here-agents"></span>
+          <button class="icon-btn" id="btn-here-shell" data-i18n-title="top.shellHere" data-icon="terminal"></button>
+          <button class="icon-btn" id="btn-here-editor" data-i18n-title="top.editor" data-icon="code"></button>
+          <button class="icon-btn" id="btn-here-explorer" data-i18n-title="top.explorer" data-icon="folder"></button>
+        </div>
+      </header>
+
+      <!-- terminal panel; the footer under it shows folder and branch, like Warp under its input -->
+      <div id="panel">
+        <div id="terminals"></div>
+        <div id="term-footer">
+          <span id="loc-kind"></span>
+          <div id="git-pill" class="chip-f hidden" data-i18n-title="top.git">
+            <span data-icon="branch"></span>
+            <span id="git-branch"></span>
+            <span class="chip-count" id="git-sync"></span>
+          </div>
+          <!-- uncommitted changes, like Warp's diff chip: files, added and deleted lines -->
+          <div id="git-diff" class="chip-f hidden">
+            <span data-icon="file-diff"></span>
+            <span id="diff-files"></span>
+            <span class="diff-add" id="diff-add"></span>
+            <span class="diff-del" id="diff-del"></span>
+          </div>
+          <button id="location" class="chip-f">
+            <span data-icon="folder"></span>
+            <span id="loc-path"></span>
+          </button>
+        </div>
+      </div>
+      <div id="toasts" aria-live="polite"></div>
+
+      <div id="welcome" class="hidden">
+        <div class="welcome-inner">
+          <svg class="welcome-mark" viewBox="0 0 96 96" aria-hidden="true"><path d="M8 40 C24 36 38 40 47 52 C56 36 70 26 90 20 C76 30 64 44 56 58 L62 76 L53 66 L46 78 L47 60 C38 50 24 44 8 40 Z"/></svg>
+          <h1 data-i18n="welcome.title"></h1>
+          <p class="muted" id="welcome-lead"></p>
+          <div id="welcome-recent" class="recent-grid"></div>
+          <div id="welcome-empty" class="hidden">
+            <button class="primary-btn" id="btn-welcome-add-root"><span data-icon="pin"></span><span data-i18n="sb.pinFolder"></span></button>
+          </div>
+          <div class="shortcuts">
+            <div><kbd data-i18n="key.ctrlShiftO"></kbd> <span data-i18n="welcome.k.launcher"></span></div>
+            <div><kbd data-i18n="key.ctrlShiftP"></kbd> <span data-i18n="welcome.k.palette"></span></div>
+            <div><kbd data-i18n="key.ctrlShiftN"></kbd> <span id="welcome-k-agent"></span></div>
+            <div><kbd data-i18n="key.ctrlShiftT"></kbd> <span data-i18n="welcome.k.shell"></span></div>
+            <div><kbd data-i18n="key.ctrlTab"></kbd> <span data-i18n="welcome.k.next"></span></div>
+            <div><kbd data-i18n="key.ctrlShiftW"></kbd> <span data-i18n="welcome.k.close"></span></div>
+            <div><kbd data-i18n="key.ctrlComma"></kbd> <span data-i18n="welcome.k.settings"></span></div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- project launcher dropdown -->
+  <div id="launcher" class="hidden">
+    <div class="sb-search">
+      <span data-icon="search"></span>
+      <input id="project-filter" type="text" data-i18n-placeholder="launch.search" spellcheck="false">
+      <!-- with both agents on: which one a click starts -->
+      <div id="agent-switch" class="agent-switch hidden"></div>
+    </div>
+    <div id="project-groups"></div>
+    <div class="launcher-foot">
+      <button class="ghost-btn" id="btn-add-root" data-i18n-title="launch.pin.title"><span data-icon="pin"></span><span data-i18n="sb.pinFolder"></span></button>
+      <span class="spacer"></span>
+      <button class="icon-btn" id="btn-rescan" data-i18n-title="launch.rescan" data-icon="refresh"></button>
+    </div>
+  </div>
+
+  <!-- command palette -->
+  <div id="palette" class="overlay hidden">
+    <div class="palette-box">
+      <input id="palette-input" type="text" data-i18n-placeholder="pal.placeholder" spellcheck="false">
+      <ul id="palette-list"></ul>
+      <div class="palette-hint">
+        <span><kbd>Enter</kbd> <span id="pal-k-agent"></span></span>
+        <span><kbd>Alt+Enter</kbd> <span data-i18n="pal.k.continue"></span></span>
+        <span><kbd>Shift+Enter</kbd> <span data-i18n="pal.k.shell"></span></span>
+        <span><kbd>Esc</kbd> <span data-i18n="pal.k.close"></span></span>
+      </div>
+    </div>
+  </div>
+
+  <!-- settings -->
+  <div id="settings" class="overlay hidden">
+    <div class="settings-box">
+      <div class="settings-head">
+        <h2 data-i18n="set.title"></h2>
+        <button class="icon-btn" id="btn-close-settings" data-icon="x"></button>
+      </div>
+      <div class="settings-body">
+        <label class="row">
+          <span data-i18n="set.language"></span>
+          <select id="set-language">
+            <option value="de">Deutsch</option>
+            <option value="en">English</option>
+          </select>
+        </label>
+
+        <h3 data-i18n="set.theme"></h3>
+        <div id="theme-grid"></div>
+        <div class="theme-own">
+          <p class="muted small" id="theme-own-hint"></p>
+          <div class="theme-own-actions">
+            <button class="ghost-btn" id="btn-theme-agent"></button>
+            <button class="ghost-btn" id="btn-theme-folder"><span data-icon="folder"></span><span data-i18n="set.themes.folder"></span></button>
+          </div>
+        </div>
+
+        <h3 data-i18n="set.window"></h3>
+        <label class="row">
+          <span data-i18n="set.opacity"></span>
+          <span class="row-control"><input type="range" id="set-opacity" min="0.2" max="1" step="0.01"><output id="out-opacity"></output></span>
+        </label>
+        <label class="row">
+          <span data-i18n="set.material"></span>
+          <select id="set-material">
+            <option value="acrylic" data-i18n="set.material.acrylic"></option>
+            <option value="mica" data-i18n="set.material.mica"></option>
+            <option value="tabbed" data-i18n="set.material.tabbed"></option>
+            <option value="none" data-i18n="set.material.none"></option>
+          </select>
+        </label>
+
+        <h3 data-i18n="set.background"></h3>
+        <div id="bg-options" class="chips"></div>
+        <div id="bg-image-settings" class="hidden">
+          <label class="row">
+            <span data-i18n="set.bg.image"></span>
+            <span class="row-control"><span id="bg-image-name" class="muted small"></span><button class="ghost-btn" id="btn-pick-image" data-i18n="set.bg.pick"></button></span>
+          </label>
+          <label class="row">
+            <span data-i18n="set.bg.dim"></span>
+            <span class="row-control"><input type="range" id="set-bg-dim" min="0" max="0.9" step="0.01"><output id="out-bg-dim"></output></span>
+          </label>
+          <label class="row">
+            <span data-i18n="set.bg.blur"></span>
+            <span class="row-control"><input type="range" id="set-bg-blur" min="0" max="30" step="1"><output id="out-bg-blur"></output></span>
+          </label>
+        </div>
+
+        <h3 data-i18n="set.terminal"></h3>
+        <label class="row">
+          <span data-i18n="set.font"></span>
+          <input type="text" id="set-font" list="font-list" spellcheck="false">
+          <datalist id="font-list">
+            <option value="Hack"><option value="Cascadia Code"><option value="Cascadia Mono"><option value="Consolas">
+            <option value="JetBrains Mono"><option value="Fira Code"><option value="CaskaydiaCove Nerd Font">
+          </datalist>
+        </label>
+        <label class="row"><span data-i18n="set.fontSize"></span><input type="number" id="set-font-size" min="9" max="28"></label>
+        <label class="row">
+          <span data-i18n="set.cursor"></span>
+          <select id="set-cursor"><option value="bar" data-i18n="set.cursor.bar"></option><option value="block" data-i18n="set.cursor.block"></option><option value="underline" data-i18n="set.cursor.underline"></option></select>
+        </label>
+        <label class="row">
+          <span data-i18n="set.shell"></span>
+          <select id="set-shell">
+            <option value="powershell">Windows PowerShell</option>
+            <option value="pwsh">PowerShell 7 (pwsh)</option>
+            <option value="cmd" data-i18n="set.shell.cmd"></option>
+          </select>
+        </label>
+        <label class="row"><span data-i18n="set.pretty"></span><input type="checkbox" id="set-pretty-prompt"></label>
+
+        <h3 data-i18n="set.agents"></h3>
+        <p class="muted small" data-i18n="set.agents.hint"></p>
+        <div id="agent-cards" class="agent-cards"></div>
+        <label class="row" id="row-default-agent"><span data-i18n="set.defaultAgent"></span><select id="set-default-agent"></select></label>
+        <div id="agent-settings"></div>
+
+        <h3 data-i18n="set.sessions"></h3>
+        <label class="row"><span data-i18n="set.notify"></span><input type="checkbox" id="set-desktop-notify"></label>
+        <label class="row"><span data-i18n="set.editor"></span><input type="text" id="set-editor" spellcheck="false"></label>
+
+        <h3 data-i18n="set.pins"></h3>
+        <label class="row"><span data-i18n="set.depth"></span><input type="number" id="set-depth" min="1" max="5"></label>
+        <label class="row"><span data-i18n="set.allSub"></span><input type="checkbox" id="set-all-subfolders"></label>
+        <div id="roots-list"></div>
+        <div id="agent-tips"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="ctxmenu" class="hidden"></div>
+
+  <script src="../node_modules/@xterm/xterm/lib/xterm.js"></script>
+  <script src="../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+  <script src="../node_modules/@xterm/addon-web-links/lib/addon-web-links.js"></script>
+  <script src="../node_modules/@xterm/addon-unicode11/lib/addon-unicode11.js"></script>
+  <script src="../node_modules/@xterm/addon-webgl/lib/addon-webgl.js"></script>
+  <script src="i18n.js"></script>
+  <script src="themes.js"></script>
+  <script src="agents.js"></script>
+  <script src="icons.js"></script>
+  <script src="renderer.js"></script>
+</body>
+</html>

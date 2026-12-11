@@ -1,0 +1,95 @@
+{
+  "name": "tern",
+  "productName": "Tern",
+  "version": "1.0.0",
+  "description": "A calm Windows terminal for coding agents (Claude Code, OpenCode): project sidebar, sessions, themes and in-app notifications",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --x64 --publish never",
+    "release": "electron-builder --win --x64 --publish always",
+    "postinstall": "node scripts/prune.js && node scripts/patch-xterm.js"
+  },
+  "type": "commonjs",
+  "dependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/addon-unicode11": "^0.9.0",
+    "@xterm/addon-web-links": "^0.12.0",
+    "@xterm/addon-webgl": "0.19.0",
+    "@xterm/xterm": "^6.0.0",
+    "electron-updater": "^6.8.11",
+    "node-pty": "^1.1.0"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "author": {
+    "name": "mitarnik04",
+    "url": "https://github.com/mitarnik04"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/mitarnik04/tern",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mitarnik04/tern.git"
+  },
+  "build": {
+    "appId": "dev.tern.terminal",
+    "productName": "Tern",
+    "copyright": "Copyright © 2026 mitarnik04",
+    "artifactName": "Tern-Setup-${version}.${ext}",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**",
+      "shell/**",
+      "assets/**",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "node_modules/node-pty/**"
+    ],
+    "npmRebuild": false,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "displayLanguageSelector": true,
+      "installerLanguages": [
+        "en_US",
+        "de_DE"
+      ],
+      "language": "1033",
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico",
+      "shortcutName": "Tern",
+      "deleteAppDataOnUninstall": false,
+      "include": "build/installer.nsh"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "mitarnik04",
+        "repo": "tern",
+        "releaseType": "release"
+      }
+    ]
+  }
+}

@@ -1,0 +1,13 @@
+node_modules/
+dist/
+
+# Impeccable working files (review screenshots, question/decision logs, caches); its config is tracked
+.impeccable/review/
+.impeccable/questions/
+.impeccable/decision/
+.impeccable/build/
+.impeccable/mocks/
+.impeccable/live/sessions/
+.impeccable/hook.cache.json
+.impeccable/critique/*
+!.impeccable/critique/ignore.md
