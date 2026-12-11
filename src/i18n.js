@@ -178,7 +178,7 @@ window.I18N = {
     'note.permission': '{agent} wartet auf deine Freigabe',
     'note.failed': '{agent} wurde mit einem Fehler beendet',
     'note.update': 'Tern {version} ist bereit',
-    'note.update.body': 'Wird beim nächsten Beenden installiert.',
+    'note.update.body': 'Klicke zum Installieren.',
     'note.update.now': 'Jetzt neu starten',
     'update.chip': 'Update installieren',
 
@@ -349,7 +349,7 @@ window.I18N = {
     'note.permission': '{agent} is waiting for your permission',
     'note.failed': '{agent} stopped with an error',
     'note.update': 'Tern {version} is ready',
-    'note.update.body': 'It installs the next time you quit.',
+    'note.update.body': 'Click to install.',
     'note.update.now': 'Restart now',
     'update.chip': 'Install update',
 

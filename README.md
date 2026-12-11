@@ -1,10 +1,12 @@
-# Tern
+<p align="center"><img src="docs/banner.png" alt="Tern" width="100%"></p>
 
 A calm terminal for coding agents on Windows. Tern runs **Claude Code** and **OpenCode** in tabs next to a
 project sidebar, shows which session is working or waiting for you, and keeps out of the way of the agents
 themselves: they draw their own UI, Tern does everything around it.
 
 Windows 10/11, x64. Built with Electron, xterm.js (WebGL) and node-pty (ConPTY).
+
+![Tern with an OpenCode session, Claude Code sessions in the sidebar and a git diff in the shell](docs/screenshot.png)
 
 ## Install
 
@@ -23,9 +25,8 @@ npm install -g opencode-ai                 # OpenCode
 
 ## Updates
 
-Tern checks GitHub for a new release on start and every few hours. A new version downloads in the
-background; when it's ready, an **Install update** chip appears in the top bar. Click it to restart into the
-new version, or ignore it and the update installs the next time you quit Tern.
+Tern checks GitHub for a new release on start and every few hours. When there is one, an **Install update**
+chip appears in the top bar. Click it, then click **Install** in the installer; Tern restarts on the new version.
 
 ## Agents
 
@@ -101,16 +102,6 @@ npm start
 - `build/installer.nsh`: installer additions (language choice, credit line)
 
 `npm run dist` builds the installer into `dist/` without publishing it.
-
-### Releasing
-
-```powershell
-npm version patch          # or minor / major: bumps package.json and creates the tag
-git push --follow-tags
-```
-
-Pushing the tag starts the *Release* workflow, which builds the installer and publishes it as a GitHub
-release. Installed copies pick it up on their next update check.
 
 ## Contributing
 

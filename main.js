@@ -175,12 +175,12 @@ app.on('window-all-closed', () => app.quit());
 
 // ---------------------------------------------------------------- updates
 // Installed builds look for new releases on GitHub (see "publish" in package.json). A new version
-// downloads in the background and installs when Tern quits; the window offers to restart now.
+// downloads in the background; it is installed only when the user clicks the update chip.
 function setupUpdates() {
   if (!app.isPackaged) return;
   const { autoUpdater } = require('electron-updater');
   autoUpdater.autoDownload = true;
-  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.autoInstallOnAppQuit = false;
   autoUpdater.on('update-downloaded', (info) => win?.webContents.send('update:ready', info.version));
   autoUpdater.on('error', () => { /* offline or no release yet: the next check tries again */ });
   const check = () => autoUpdater.checkForUpdates().catch(() => {});

@@ -1027,8 +1027,7 @@ function dismissToast(id) {
 
 window.addEventListener('focus', () => { for (const id of toasts.keys()) armToast(id); });
 
-// A downloaded update shows a chip in the top bar, like Warp; clicking it restarts into the new
-// version. Left alone, the update installs the next time Tern quits.
+// A downloaded update shows a chip in the top bar, like Warp; clicking it opens the installer.
 let updateVersion = null;
 function renderUpdateChip() {
   const chip = $('#update-chip');
