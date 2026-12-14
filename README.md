@@ -93,7 +93,8 @@ npm start
 ```
 
 `npm install` also runs `scripts/prune.js` (removes node-pty files Windows x64 doesn't need) and
-`scripts/patch-xterm.js` (fixes two rendering bugs in the xterm.js WebGL renderer).
+`scripts/patch-xterm.js` (fixes two rendering bugs in the xterm.js WebGL renderer and draws links like Warp:
+ blue, underlined on hover).
 
 - `main.js`: window, terminals (node-pty), git status, project scan, settings, updates
 - `preload.js`: the bridge between window and main process

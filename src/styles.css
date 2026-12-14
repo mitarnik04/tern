@@ -546,7 +546,11 @@ body.no-tabs #panel { visibility: hidden; }
 .term-wrap.active { display: block; }
 /* padding sits on .xterm itself: the fit addon subtracts it there, not on the parent */
 .term-wrap .xterm { height: 100%; box-sizing: border-box; padding: 14px 8px 8px 18px; }
-.term-wrap.fullscreen .xterm { padding: 0; }
+/* The rows rarely fill the height exactly; the rest (up to almost a row) goes above the first row, so the
+   last row, where the agents keep their input, always sits the same small distance above the footer. */
+.term-wrap .xterm { display: flex; flex-direction: column; justify-content: flex-end; }
+/* full-screen programs (OpenCode, Claude's fullscreen renderer) fill the width, and keep the same gap below */
+.term-wrap.fullscreen .xterm { padding: 0 0 8px; }
 .xterm .xterm-viewport { background-color: transparent !important; }
 .xterm-viewport::-webkit-scrollbar { width: 10px; }
 .xterm-viewport::-webkit-scrollbar-thumb { background: var(--faint); border-radius: 5px; border: 2px solid transparent; background-clip: padding-box; }
