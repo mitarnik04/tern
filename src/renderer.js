@@ -72,6 +72,11 @@ function applyTheme() {
   root.setProperty('--green', t.ansi[2]);
   root.setProperty('--yellow', t.ansi[3]);
   root.setProperty('--red', t.ansi[1]);
+  // syntax colors in the diff view; the ANSI palette is checked for contrast against bg
+  root.setProperty('--syn-kw', t.ansi[5]);
+  root.setProperty('--syn-str', t.ansi[3]);
+  root.setProperty('--syn-num', t.ansi[6]);
+  root.setProperty('--syn-name', t.ansi[4]);
   root.setProperty('--mono', `"${state.config.fontFamily}", Hack, "Cascadia Mono", Consolas, monospace`);
   root.setProperty('--sidebar-w', state.config.sidebarWidth + 'px');
   document.body.classList.toggle('sidebar-collapsed', !!state.config.sidebarCollapsed);
@@ -1768,7 +1773,7 @@ function openSettings() {
   $('#set-opacity').value = c.opacity;
   $('#out-opacity').textContent = Math.round(c.opacity * 100) + '%';
   $('#set-material').value = c.material;
-  $('#set-font').value = c.fontFamily;
+  renderFontPick(c.fontFamily);
   $('#set-font-size').value = c.fontSize;
   $('#set-cursor').value = c.cursorStyle;
   $('#set-shell').value = c.shell;
@@ -1779,6 +1784,17 @@ function openSettings() {
   $('#set-pretty-prompt').checked = c.prettyPrompt;
   $('#set-notifications').value = c.notifications;
   $('#settings').classList.remove('hidden');
+}
+
+const FONTS = ['Hack', 'Cascadia Code', 'Cascadia Mono', 'Consolas', 'JetBrains Mono', 'Fira Code', 'CaskaydiaCove Nerd Font'];
+
+// the common fonts, the current one if it is a font of the user's own, and "Other font …"
+function renderFontPick(current) {
+  const list = FONTS.includes(current) ? FONTS : [...FONTS, current];
+  const pick = $('#set-font-pick');
+  pick.innerHTML = list.map((f) => `<option value="${esc(f)}">${esc(f)}</option>`).join('')
+    + `<option value="">${esc(t('set.font.other'))}</option>`;
+  pick.value = current;
 }
 
 function closeSettings() {
@@ -1802,6 +1818,7 @@ function setLanguage(lang) {
   renderThemeGrid();
   renderBgOptions();
   renderRootsList();
+  renderFontPick(state.config.fontFamily);
   $('#project-filter').placeholder = state.launcherScope
     ? t('launch.searchIn', { name: findPin(state.launcherScope)?.name || t('launch.folder') }) : t('launch.search');
 }
@@ -1848,11 +1865,30 @@ function bindSettings() {
   const applyTermOption = (key, value) => {
     for (const tab of state.tabs) if (tab.term) { tab.term.options[key] = value; scheduleFit(tab); }
   };
-  $('#set-font').addEventListener('change', (e) => {
-    const fontFamily = e.target.value.trim() || 'Hack';
+  const applyFont = (name) => {
+    const fontFamily = name.trim() || 'Hack';
     setConfig({ fontFamily });
     applyTermOption('fontFamily', termOptions().fontFamily);
     applyTheme();
+    renderFontPick(fontFamily);
+  };
+  $('#set-font-pick').addEventListener('change', (e) => {
+    if (e.target.value) return applyFont(e.target.value);
+    const input = $('#set-font');
+    input.value = '';
+    e.target.classList.add('hidden');
+    input.classList.remove('hidden');
+    input.focus();
+  });
+  $('#set-font').addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.target.value = ''; e.stopPropagation(); }
+    if (e.key === 'Enter' || e.key === 'Escape') e.target.blur();
+  });
+  $('#set-font').addEventListener('blur', (e) => {
+    e.target.classList.add('hidden');
+    $('#set-font-pick').classList.remove('hidden');
+    if (e.target.value.trim()) applyFont(e.target.value);
+    else renderFontPick(state.config.fontFamily);
   });
   $('#set-font-size').addEventListener('change', (e) => {
     const fontSize = Math.min(28, Math.max(9, Number(e.target.value) || 16));

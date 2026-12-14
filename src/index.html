@@ -218,11 +218,9 @@
         <h3 data-i18n="set.terminal"></h3>
         <label class="row">
           <span data-i18n="set.font"></span>
-          <input type="text" id="set-font" list="font-list" spellcheck="false">
-          <datalist id="font-list">
-            <option value="Hack"><option value="Cascadia Code"><option value="Cascadia Mono"><option value="Consolas">
-            <option value="JetBrains Mono"><option value="Fira Code"><option value="CaskaydiaCove Nerd Font">
-          </datalist>
+          <!-- a select like the other rows; "Other font …" swaps in the text field for any installed font -->
+          <select id="set-font-pick"></select>
+          <input type="text" id="set-font" class="hidden" spellcheck="false" data-i18n-placeholder="set.font.ph">
         </label>
         <label class="row"><span data-i18n="set.fontSize"></span><input type="number" id="set-font-size" min="9" max="28"></label>
         <label class="row">
@@ -247,7 +245,7 @@
 
         <h3 data-i18n="set.sessions"></h3>
         <label class="row"><span data-i18n="set.notify"></span><select id="set-notifications"><option value="app" data-i18n="set.notify.app"></option><option value="windows" data-i18n="set.notify.windows"></option><option value="off" data-i18n="set.notify.off"></option></select></label>
-        <label class="row"><span data-i18n="set.editor"></span><input type="text" id="set-editor" spellcheck="false"></label>
+        <label class="row"><span><span data-i18n="set.editor"></span><span class="info-tip" data-icon="info" data-i18n-title="set.editor.info"></span></span><input type="text" id="set-editor" spellcheck="false"></label>
 
         <h3 data-i18n="set.pins"></h3>
         <label class="row"><span data-i18n="set.depth"></span><input type="number" id="set-depth" min="1" max="5"></label>
@@ -270,6 +268,7 @@
   <script src="agents.js"></script>
   <script src="icons.js"></script>
   <script src="tooltip.js"></script>
+  <script src="syntax.js"></script>
   <script src="git.js"></script>
   <script src="renderer.js"></script>
 </body>

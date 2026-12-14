@@ -205,7 +205,9 @@ function createWindow() {
   });
 }
 
-app.setAppUserModelId('Tern');
+// Must match build.appId, the ID of the Start-menu shortcut: Windows takes the taskbar icon from it. Dev runs
+// (electron.exe) get their own ID, so Windows never files the Electron icon under the installed app's.
+app.setAppUserModelId(app.isPackaged ? 'dev.tern.terminal' : 'dev.tern.terminal.dev');
 app.whenReady().then(() => { createWindow(); setupUpdates(); });
 app.on('window-all-closed', () => app.quit());
 

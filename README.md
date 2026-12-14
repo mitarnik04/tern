@@ -100,7 +100,8 @@ terminals, and draws links like Warp: blue, underlined on hover).
 - `preload.js`: the bridge between window and main process
 - `shell/integration.ps1`: PowerShell integration (current folder, command blocks, optional prompt)
 - `shell/opencode-plugin.js`: reports OpenCode's status to Tern
-- `src/`: the UI (`renderer.js`, `styles.css`, `themes.js`, `agents.js`, `icons.js`, `i18n.js` with all texts in English and German)
+- `src/`: the UI (`renderer.js`, `git.js` with the Git and Worktrees views, `syntax.js` with the diff colors,
+  `styles.css`, `themes.js`, `agents.js`, `icons.js`, `tooltip.js`, `i18n.js` with all texts in English and German)
 - `assets/`: app icon and the fonts Hack (terminal) and Inter (UI), each with its license in `assets/fonts/`
 - `build/installer.nsh`: installer additions (language choice, credit line)
 

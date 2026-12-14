@@ -50,7 +50,8 @@ checked inside a real agent session, not only in a shell.
 - `preload.js`: the `api` bridge. Promises from it cannot be awaited through CDP `Runtime.evaluate`; wrap
   them in a native Promise when testing.
 - `src/`: `renderer.js` (tabs, terminals, sidebar), `git.js` (Git/Worktrees views), `agents.js`,
-  `themes.js`, `i18n.js` (every string in German **and** English), `icons.js`, `styles.css`, `splash.js`.
+  `themes.js`, `i18n.js` (every string in German **and** English), `icons.js`, `styles.css`, `splash.js`,
+  `tooltip.js` (tooltips from `title`), `syntax.js` (syntax colors in the diff view).
 - `shell/`: PowerShell integration, OpenCode plugin, themes guide.
 - `build/installer.nsh`: NSIS additions. An update runs the old uninstaller with `--updated`; settings
   in `%APPDATA%\Tern` survive updates.

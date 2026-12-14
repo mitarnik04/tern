@@ -1,5 +1,5 @@
 'use strict';
-/* global state, t, icon, esc, basename, prettyPath, samePath, api, showMenu, closeTab, launch, activateTab,
+/* global state, t, icon, esc, highlightLines, basename, prettyPath, samePath, api, showMenu, closeTab, launch, activateTab,
    renderTabs, refreshGit, openViewTab, defaultAgent, agentName */
 
 // Tern's Git and Worktrees sessions. They sit in the sidebar like terminal sessions but show a view:
@@ -613,7 +613,7 @@ class GitView extends ViewBase {
     const text = r.ok || r.out ? r.out : '';
     const binary = /^Binary files /m.test(text);
     const rows = binary ? [] : parseDiff(text);
-    const d = renderDiff(rows);
+    const d = renderDiff(rows, file.path);
     const removed = rows.filter((x) => x.t === '-').length;
     const added = rows.filter((x) => x.t === '+').length;
     const name = file.path.split('/').pop();
@@ -949,6 +949,9 @@ async function dirtyWorktreeNotes(dir, paths) {
 // framed. Above it the number of changes with arrows to step through them, right an overview ruler.
 
 const DIFF_MAX = 20000;
+// Syntax colors double the elements of a diff: about 0.011 ms per row to build and lay out (16,000 rows:
+// 300 ms plain, 475 ms colored). Larger diffs stay plain, so a click on a file never waits much longer.
+const SYNTAX_MAX = 5000;
 
 // unified diff (with the whole file as context) -> rows { t: ' ' | '-' | '+', n, text }
 function parseDiff(text) {
@@ -1001,22 +1004,54 @@ function wordDiff(a, b) {
   return [ranges(ta, sameA), ranges(tb, sameB)];
 }
 
-function framed(text, ranges) {
-  if (!ranges || !ranges.length) return esc(text) || ' ';
+// a line with its syntax colors (toks) and the frames around changed words (ranges), both [start, end)
+function paint(text, toks, ranges) {
+  if (!text) return ' ';
+  if (!toks?.length && !ranges?.length) return esc(text);
+  const T = toks || [];
+  const R = ranges || [];
+  const cuts = new Set([0, text.length]);
+  for (const [s, e] of T) { cuts.add(s); cuts.add(e); }
+  for (const [s, e] of R) { cuts.add(s); cuts.add(e); }
+  const pts = [...cuts].sort((a, b) => a - b);
   let out = '';
-  let pos = 0;
-  for (const [s, e] of ranges) { out += esc(text.slice(pos, s)) + `<span class="wd">${esc(text.slice(s, e))}</span>`; pos = e; }
-  return out + esc(text.slice(pos)) || ' ';
+  let ti = 0;
+  let ri = 0;
+  let inFrame = false;
+  for (let k = 0; k < pts.length - 1; k++) {
+    const s = pts[k];
+    while (ri < R.length && R[ri][1] <= s) ri++;
+    const f = ri < R.length && R[ri][0] <= s;
+    if (f !== inFrame) { out += f ? '<span class="wd">' : '</span>'; inFrame = f; }
+    while (ti < T.length && T[ti][1] <= s) ti++;
+    const cls = ti < T.length && T[ti][0] <= s ? T[ti][2] : '';
+    const seg = esc(text.slice(s, pts[k + 1]));
+    out += cls ? `<span class="sx-${cls}">${seg}</span>` : seg;
+  }
+  return inFrame ? out + '</span>' : out;
+}
+
+// syntax colors per row: each side of the file is read on its own, so a comment opened in a removed
+// line does not color the added lines
+function highlightRows(rows, path) {
+  const oldRows = rows.filter((r) => r.t !== '+');
+  const newRows = rows.filter((r) => r.t !== '-');
+  const oldToks = highlightLines(oldRows.map((r) => r.text), path);
+  if (!oldToks) return;
+  const newToks = highlightLines(newRows.map((r) => r.text), path);
+  oldRows.forEach((r, i) => { if (r.t === '-') r.tok = oldToks[i]; });
+  newRows.forEach((r, i) => { r.tok = newToks[i]; });
 }
 
 // rows -> html, plus the change blocks (first row index, length, kind) for navigation and the ruler
-function renderDiff(rows) {
+function renderDiff(rows, path) {
   const blocks = [];
   const html = [];
   const shown = rows.slice(0, DIFF_MAX);
+  if (shown.length <= SYNTAX_MAX) highlightRows(shown, path);
   for (let i = 0; i < shown.length;) {
     const r = shown[i];
-    if (r.t === ' ') { html.push(`<div class="dl"><span class="ln">${r.n}</span><span class="mk"></span><span class="tx">${esc(r.text) || ' '}</span></div>`); i++; continue; }
+    if (r.t === ' ') { html.push(`<div class="dl"><span class="ln">${r.n}</span><span class="mk"></span><span class="tx">${paint(r.text, r.tok)}</span></div>`); i++; continue; }
     // a change block: its removed rows, then its added rows; the n-th removed pairs with the n-th added
     const start = i;
     const del = [];
@@ -1025,8 +1060,8 @@ function renderDiff(rows) {
     while (i < shown.length && shown[i].t === '+') add.push(shown[i++]);
     blocks.push({ row: start, len: i - start, kind: del.length && add.length ? 'mod' : del.length ? 'del' : 'add' });
     const pairs = del.map((d, k) => (add[k] ? wordDiff(d.text, add[k].text) : null));
-    del.forEach((d, k) => html.push(`<div class="dl del" ${k ? '' : `data-block="${blocks.length - 1}"`}><span class="ln"></span><span class="mk">-</span><span class="tx">${framed(d.text, pairs[k]?.[0])}</span></div>`));
-    add.forEach((a, k) => html.push(`<div class="dl add" ${k || del.length ? '' : `data-block="${blocks.length - 1}"`}><span class="ln">${a.n}</span><span class="mk">+</span><span class="tx">${framed(a.text, pairs[k]?.[1])}</span></div>`));
+    del.forEach((d, k) => html.push(`<div class="dl del" ${k ? '' : `data-block="${blocks.length - 1}"`}><span class="ln"></span><span class="mk">-</span><span class="tx">${paint(d.text, d.tok, pairs[k]?.[0])}</span></div>`));
+    add.forEach((a, k) => html.push(`<div class="dl add" ${k || del.length ? '' : `data-block="${blocks.length - 1}"`}><span class="ln">${a.n}</span><span class="mk">+</span><span class="tx">${paint(a.text, a.tok, pairs[k]?.[1])}</span></div>`));
   }
   if (rows.length > DIFF_MAX) html.push(`<div class="dl cut">${esc(t('gv.diffCut'))}</div>`);
   return { html: html.join(''), blocks, total: shown.length };
