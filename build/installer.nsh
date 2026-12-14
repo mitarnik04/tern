@@ -44,12 +44,12 @@
 ; After an update Tern restarts right away; a fresh install ends on the usual page with "Run Tern".
 !macro customFinishPage
   Function ternStartApp
-    ; a plain Exec: the installer never runs elevated, and unlike ExecShellAsUser it does not wait on the shell
-    ${If} ${isUpdated}
-      Exec '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" --updated'
-    ${Else}
-      Exec '"$INSTDIR\${APP_EXECUTABLE_FILENAME}"'
-    ${EndIf}
+    ; Started through Explorer, not directly: a virus scanner checks the freshly written Tern.exe on its
+    ; first start, and a direct Exec waits inside that check, so the installer hung for ~10 s after
+    ; Finish. Explorer itself starts at once and hands the start over; Tern then runs as if started
+    ; from the Start menu. (The installer never runs elevated, so nothing is lost by that.)
+    SetOutPath "$INSTDIR"
+    Exec '"$WINDIR\explorer.exe" "$INSTDIR\${APP_EXECUTABLE_FILENAME}"'
   FunctionEnd
 
   Function ternFinishPre

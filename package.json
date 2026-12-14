@@ -9,7 +9,7 @@
     "start": "electron .",
     "dist": "electron-builder --win --x64 --publish never",
     "release": "electron-builder --win --x64 --publish always",
-    "postinstall": "node scripts/prune.js && node scripts/patch-xterm.js"
+    "postinstall": "node scripts/prune.js && node scripts/patch-xterm.js && node scripts/patch-node-pty.js"
   },
   "type": "commonjs",
   "dependencies": {
@@ -50,7 +50,22 @@
       "src/**",
       "shell/**",
       "assets/**",
-      "package.json"
+      "package.json",
+      "!**/*.map",
+      "!**/*.mjs",
+      "!**/*.d.ts",
+      "!**/{README,CHANGELOG,HISTORY}*",
+      "!node_modules/@xterm/*/src/**",
+      "!node_modules/@xterm/*/typings/**",
+      "!node_modules/js-yaml/dist/**",
+      "!node_modules/node-addon-api/**",
+      "!node_modules/node-pty/build/**",
+      "!node_modules/node-pty/scripts/**",
+      "!node_modules/node-pty/prebuilds/*/{winpty.dll,winpty-agent.exe,pty.node}"
+    ],
+    "electronLanguages": [
+      "de",
+      "en-US"
     ],
     "asarUnpack": [
       "node_modules/node-pty/**"

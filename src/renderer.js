@@ -196,7 +196,7 @@ function termOptions() {
     cursorInactiveStyle: 'outline',
     allowTransparency: true,
     allowProposedApi: true,
-    scrollback: 10000,
+    scrollback: 5000,
     rescaleOverlappingGlyphs: true,
     theme: xtermTheme(currentTheme()),
     windowsPty: { backend: 'conpty', buildNumber: state.appInfo.windowsBuild },
@@ -239,19 +239,14 @@ async function openTab({ cwd, kind = 'shell', agentArgs = '' }) {
   activateTab(id);
 
   term.open(wrap);
-  // WebGL draws block and box characters itself, seamless at any line height (the agents' logos).
-  // scripts/patch-xterm.js fixes its black box behind dimmed text on transparent backgrounds.
-  try {
-    const webgl = new WebglAddon.WebglAddon();
-    webgl.onContextLoss(() => webgl.dispose());
-    term.loadAddon(webgl);
-  } catch (err) {
-    console.warn('WebGL nicht verfügbar, nutze DOM-Renderer', err);
-  }
+  setWebgl(tab, tab.id === state.activeId);
   fit.fit();
 
   term.onData((data) => {
     if (tab.exited) { if (data === '\r') restartTab(tab); return; }
+    // the terminal's own answers to the console's startup queries go through at once: the console
+    // waits for them, and holding them back would delay the shell by seconds
+    if (tab.pendingInput && !TERMINAL_REPLY.test(data)) { tab.pendingInput.push(data); return; }
     if (tab.ptyId) api.writePty(tab.ptyId, data);
   });
   term.onResize(({ cols, rows }) => { if (tab.ptyId) api.resizePty(tab.ptyId, cols, rows); });
@@ -288,11 +283,59 @@ async function spawnPty(tab) {
   });
   tab.ptyId = res.id;
   tab.cwd = res.cwd;
+  tab.direct = res.direct;
+  tab.shellTookOver = false;
   ptyToTab.set(res.id, tab);
   if (isAgent(tab.kind)) state.config.recent = { ...state.config.recent, [res.cwd]: Date.now() };
   renderTabs();
   renderProjects(); // running markers
   updateTopbar();
+}
+
+// An agent started directly (no shell around it) ended: a shell takes over the tab, as if the agent
+// had been started from it. Tern draws the shell's prompt at once; the shell starts behind it at the
+// same cursor position and redraws the identical prompt over it, so the ~0.3 s start is not visible.
+// Keys typed meanwhile wait until the real prompt is there.
+async function shellAfterAgent(tab) {
+  const term = tab.term;
+  const buf = term.buffer.active;
+  if (buf.cursorX > 0) term.write('\r\n');
+  await new Promise((resolve) => term.write('', resolve));
+  // room for the two prompt lines, so drawing them cannot scroll the start position away
+  const need = state.config.prettyPrompt ? 2 : 1;
+  const free = term.rows - buf.cursorY;
+  if (free < need) term.write('\n'.repeat(need - free) + `\x1b[${need - free}A`);
+  await new Promise((resolve) => term.write('', resolve));
+  const cursor = { row: buf.cursorY + 1, col: buf.cursorX + 1 };
+  tab.pendingInput = [];
+  tab.shellTookOver = true;
+  const prompt = await api.shellPrompt(tab.cwd);
+  if (prompt) {
+    term.write(prompt);
+    await new Promise((resolve) => term.write('', resolve));
+    tab.promptStart = cursor;
+    tab.promptEnd = { row: buf.cursorY + 1, col: buf.cursorX + 1 };
+  }
+  const res = await api.createPty({
+    cwd: tab.cwd, kind: tab.kind, cols: term.cols, rows: term.rows, shellAfterAgent: true, cursor,
+  });
+  tab.ptyId = res.id;
+  ptyToTab.set(res.id, tab);
+  if (!prompt) flushPendingInput(tab);
+}
+
+// Answers xterm sends by itself (device attributes, cursor position, window state, focus, colours).
+const TERMINAL_REPLY = /^(\x1b\[[?>]?[\d;]*[cRtIO]|\x1b\][\d;]+;rgb:[^\x07\x1b]*(\x07|\x1b\\\\))+$/;
+// Output with something to see, not only escape sequences that set modes or move the cursor.
+const hasVisibleText = (data) => /[^\x00-\x1f]/.test(data
+  .replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\\\)/g, '')
+  .replace(/\x1b\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]/g, '')
+  .replace(/\x1b[\x20-\x2f]*[\x30-\x7e]/g, ''));
+
+function flushPendingInput(tab) {
+  const keys = tab.pendingInput || [];
+  tab.pendingInput = null;
+  if (tab.ptyId) for (const k of keys) api.writePty(tab.ptyId, k);
 }
 
 function restartTab(tab) {
@@ -303,7 +346,7 @@ function restartTab(tab) {
 
 function cleanTitle(title) {
   // ignore titles that are just the shell's executable path
-  if (/\.exe$/i.test(title) || /^(Windows PowerShell|Administrator:)/i.test(title)) return '';
+  if (/\.exe$/i.test(title) || /\\cmd\.exe - /i.test(title) || /^(Windows PowerShell|Administrator:)/i.test(title)) return '';
   return title.trim();
 }
 
@@ -320,10 +363,36 @@ function scheduleFit(tab) {
   });
 }
 
+// WebGL draws block and box characters itself, seamless at any line height (the agents' logos);
+// scripts/patch-xterm.js fixes its black box behind dimmed text on transparent backgrounds.
+// Every WebGL context costs about 20 MB in the GPU process, so only the visible tab has one;
+// hidden tabs fall back to the DOM renderer, which draws nothing while they are hidden.
+function setWebgl(tab, on) {
+  if (!tab.term.element) return;
+  if (on && !tab.webgl) {
+    try {
+      const webgl = new WebglAddon.WebglAddon();
+      webgl.onContextLoss(() => { webgl.dispose(); if (tab.webgl === webgl) tab.webgl = null; });
+      tab.term.loadAddon(webgl);
+      tab.webgl = webgl;
+    } catch (err) {
+      console.warn('WebGL not available, using the DOM renderer', err);
+    }
+  } else if (!on && tab.webgl) {
+    // The addon leaves its context to the garbage collector, which keeps the GPU memory for minutes.
+    const canvases = [...tab.term.element.querySelectorAll('canvas')];
+    const webgl = tab.webgl;
+    tab.webgl = null;
+    webgl.dispose();
+    for (const c of canvases) c.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext();
+  }
+}
+
 function activateTab(id) {
   state.activeId = id;
   for (const tab of state.tabs) {
     const active = tab.id === id;
+    setWebgl(tab, active);
     tab.wrap.classList.toggle('active', active);
     if (active) {
       dismissToast(tab.id);
@@ -495,7 +564,21 @@ function flagAttention(tab, body, title) {
 api.onPtyData((ptyId, data) => {
   const tab = ptyToTab.get(ptyId);
   if (!tab) return;
-  tab.term.write(data);
+  if (tab.promptStart) {
+    // Until the shell writes its prompt, the console only sets modes and moves the cursor to where
+    // the prompt starts; the visible cursor stays behind the prompt Tern drew. The prompt itself
+    // starts at the same place and covers Tern's copy exactly.
+    const { promptStart: s, promptEnd: e } = tab;
+    if (hasVisibleText(data)) {
+      tab.promptStart = null;
+      tab.term.write(`\x1b[${s.row};${s.col}H` + data);
+    } else {
+      tab.term.write(data + `\x1b[${e.row};${e.col}H`);
+    }
+  } else {
+    tab.term.write(data);
+  }
+  if (tab.pendingInput && data.includes('\x1b]9;9;')) flushPendingInput(tab); // the real prompt is there
   if (tab.id !== state.activeId && !tab.activity) { tab.activity = true; renderTabs(); }
 });
 
@@ -504,6 +587,8 @@ api.onPtyExit((ptyId, code) => {
   if (!tab) return;
   ptyToTab.delete(ptyId);
   tab.ptyId = null;
+  if (tab.direct && !tab.shellTookOver) { tab.busy = false; renderTabs(); shellAfterAgent(tab); return; }
+  tab.pendingInput = null;
   tab.exited = true;
   tab.busy = false;
   tab.term.write(`\r\n\x1b[2m${t('tab.exitedMsg', { code })}\x1b[0m\r\n`);

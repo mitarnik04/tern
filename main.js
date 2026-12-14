@@ -139,6 +139,7 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      spellcheck: false, // a terminal has no use for it; it loads dictionaries
     },
   });
   if (w.maximized) win.maximize();
@@ -211,10 +212,17 @@ function buildAgentCommandLine(kind, extraArgs) {
 
 // Environment for the shells, without variables inherited from another terminal (e.g. when Tern
 // was started from inside Warp): tools would otherwise believe they run in that terminal.
+// Started from a Claude Code tool shell (an installer launched by Claude, for example), Tern would
+// also inherit Claude's child-session markers and its NO_COLOR, so every agent would run colourless
+// and think it is nested inside another Claude session.
 function cleanEnv() {
   const env = { ...process.env };
   for (const k of Object.keys(env)) if (/^WARP_/i.test(k)) delete env[k];
   if (env.TERM_PROGRAM === 'WarpTerminal') { delete env.TERM_PROGRAM; delete env.TERM_PROGRAM_VERSION; }
+  if (env.CLAUDECODE) {
+    for (const k of Object.keys(env)) if (/^CLAUDE_CODE_|^CLAUDECODE$|^CLAUDE_PID$/i.test(k)) delete env[k];
+    delete env.NO_COLOR;
+  }
   return env;
 }
 
@@ -273,8 +281,62 @@ function agentEnv(kind, theme) {
   return env;
 }
 
+// An agent runs as the console's own process, not inside a PowerShell that would idle next to it
+// (about 50 MB per tab). The shell only starts once the agent ends (see shellAfterAgent).
+// A real .exe starts directly; anything else (an npm .cmd shim, a command with its own arguments)
+// goes through cmd.exe, which costs about 2 MB.
+function findExecutable(name) {
+  if (/[\\/]/.test(name)) return fs.existsSync(name) ? name : null;
+  const exts = path.extname(name) ? [''] : (process.env.PATHEXT || '.EXE;.CMD;.BAT').split(';');
+  for (const dir of (process.env.PATH || '').split(';').filter(Boolean)) {
+    for (const ext of exts) {
+      const p = path.join(dir, name + ext.toLowerCase());
+      if (fs.existsSync(p)) return p;
+    }
+  }
+  return null;
+}
+
+function buildDirectAgent(kind, agentArgs) {
+  const command = (config[kind + 'Command'] || AGENTS[kind]).trim();
+  const m = command.match(/^"([^"]+)"\s*(.*)$|^(\S+)\s*(.*)$/);
+  const name = m[1] || m[3];
+  const args = [m[2] || m[4], config[kind + 'Args'], agentArgs].filter(Boolean).join(' ');
+  const exe = findExecutable(name);
+  if (exe && /\.exe$/i.test(exe)) return { file: exe, args, env: {} };
+  return { file: 'cmd.exe', args: `/d /s /c "${buildAgentCommandLine(kind, agentArgs)}"`, env: {} };
+}
+
+// The prompt the shell is about to draw, exactly as shell/integration.ps1 builds it, so Tern can
+// show it the moment an agent ends instead of waiting the ~0.3 s PowerShell needs to start.
+function gitBranch(dir) {
+  while (dir) {
+    try {
+      const ref = fs.readFileSync(path.join(dir, '.git', 'HEAD'), 'utf8').split(/\r?\n/)[0];
+      const m = ref.match(/^ref: refs\/heads\/(.+)$/);
+      return m ? m[1] : ref.slice(0, 7);
+    } catch { /* no repository here */ }
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return null;
+}
+
+function shellPrompt(dir) {
+  const e = '\x1b';
+  if (!config.prettyPrompt) return `PS ${dir}> `;
+  const home = os.homedir();
+  const shown = dir.toLowerCase().startsWith(home.toLowerCase()) ? '~' + dir.slice(home.length) : dir;
+  let line = `${e}[1;34m${shown}${e}[0m`;
+  const branch = gitBranch(dir);
+  if (branch) line += ` ${e}[90m${config.language === 'en' ? 'on' : 'auf'}${e}[0m ${e}[35m${branch}${e}[0m`;
+  return `${line}\r\n${e}[32m❯${e}[0m `;
+}
+
 function buildShell({ kind, agentArgs }) {
   const runAgent = Object.prototype.hasOwnProperty.call(AGENTS, kind);
+  if (runAgent && config.shell !== 'cmd') return { ...buildDirectAgent(kind, agentArgs), direct: true };
   if (config.shell === 'cmd') {
     return {
       file: 'cmd.exe',
@@ -289,28 +351,43 @@ function buildShell({ kind, agentArgs }) {
   return { file, args: ['-NoLogo', '-NoExit', '-EncodedCommand', encoded], env: {} };
 }
 
-ipcMain.handle('pty:create', (event, { cwd, kind, agentArgs, cols, rows, theme }) => {
+// shellAfterAgent: the shell that takes over a tab when its agent ends. Its console continues at the
+// cursor (conptyInheritCursor) instead of assuming an empty screen, so the agent's output stays.
+// The console asks for the cursor position once (ESC[6n); main answers with the position the renderer
+// passed, because the renderer has drawn the prompt there in the meantime.
+ipcMain.handle('pty:create', (event, { cwd, kind, agentArgs, cols, rows, theme, shellAfterAgent, cursor }) => {
   const dir = cwd && fs.existsSync(cwd) ? cwd : os.homedir();
-  const { file, args, env } = buildShell({ kind, agentArgs });
+  const { file, args, env, direct } = buildShell({ kind: shellAfterAgent ? 'shell' : kind, agentArgs });
   const proc = pty.spawn(file, args, {
     name: 'xterm-256color',
     cols: cols || 120,
     rows: rows || 30,
     cwd: dir,
     useConptyDll: true,
+    conptyInheritCursor: !!shellAfterAgent,
     env: { ...cleanEnv(), COLORTERM: 'truecolor', TERM_PROGRAM_NAME: 'tern', ...agentEnv(kind, theme), ...env },
   });
   const id = nextPtyId++;
   ptys.set(id, proc);
   const sender = event.sender;
-  proc.onData((data) => { if (!sender.isDestroyed()) sender.send('pty:data', id, data); });
+  let askCursor = !!shellAfterAgent;
+  proc.onData((data) => {
+    if (askCursor && data.includes('\x1b[6n')) {
+      askCursor = false;
+      proc.write(`\x1b[${cursor.row};${cursor.col}R`);
+      data = data.replace('\x1b[6n', '');
+      if (!data) return;
+    }
+    if (!sender.isDestroyed()) sender.send('pty:data', id, data);
+  });
   proc.onExit(({ exitCode }) => {
     ptys.delete(id);
     if (!sender.isDestroyed()) sender.send('pty:exit', id, exitCode);
   });
-  if (Object.prototype.hasOwnProperty.call(AGENTS, kind)) touchRecent(dir);
-  return { id, cwd: dir };
+  if (Object.prototype.hasOwnProperty.call(AGENTS, kind) && !shellAfterAgent) touchRecent(dir);
+  return { id, cwd: dir, direct: !!direct };
 });
+ipcMain.handle('shell:prompt', (_e, cwd) => (config.shell === 'cmd' ? null : shellPrompt(cwd && fs.existsSync(cwd) ? cwd : os.homedir())));
 
 ipcMain.on('pty:write', (_e, id, data) => ptys.get(id)?.write(data));
 ipcMain.on('pty:resize', (_e, id, cols, rows) => {

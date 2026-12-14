@@ -5,6 +5,7 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 contextBridge.exposeInMainWorld('api', {
   // terminals
   createPty: (opts) => ipcRenderer.invoke('pty:create', opts),
+  shellPrompt: (cwd) => ipcRenderer.invoke('shell:prompt', cwd),
   writePty: (id, data) => ipcRenderer.send('pty:write', id, data),
   resizePty: (id, cols, rows) => ipcRenderer.send('pty:resize', id, cols, rows),
   killPty: (id) => ipcRenderer.send('pty:kill', id),
