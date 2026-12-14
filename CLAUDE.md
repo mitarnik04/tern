@@ -17,8 +17,9 @@ measured, not assumed.
 - **No work per output chunk or per title change** beyond handing data to xterm. Agents redraw many times a
   second and Claude changes its title every second; DOM updates happen only when something visible changes
   (see `onTitleChange` in `renderer.js`).
-- **Polling stays cheap.** The footer refreshes git every 3 s for the active tab and every 20 s for the
-  others; network lookups are cached (PR chip: 1 min).
+- **No polling.** As in VS Code, repositories open in tabs are watched (`repo-watch.js`, on a worker thread)
+  and refreshed after a change, at most every 5 s and only while Tern is in front; auto fetch runs every
+  3 min. Network lookups are cached (PR chip: 1 min).
 - **Measure before and after** a performance change, under load (a program redrawing ~20×/s in a session
   inside a git repo): keystroke-to-screen latency, main-process event-loop stalls, long tasks in the page.
   Keep a change only if it shows. Windows' timer resolution (~16 ms) is the floor for stall measurements.

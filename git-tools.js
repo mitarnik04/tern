@@ -9,11 +9,11 @@ const path = require('path');
 // Runs git and always resolves: { ok, out, err }. Prompts on the terminal are switched off, so a
 // command that would ask for credentials fails instead of hanging (Git Credential Manager still
 // shows its own window).
-function git(cwd, args, { input, timeout = 120000 } = {}) {
+function git(cwd, args, { input, timeout = 120000, env } = {}) {
   return new Promise((resolve) => {
     execFileOff('git', ['-c', 'core.quotepath=off', '-c', 'color.ui=false', ...args], {
       cwd, timeout, windowsHide: true, maxBuffer: 64 * 1024 * 1024,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', ...env },
     }, (err, stdout, stderr) => {
       resolve({ ok: !err, out: stdout || '', err: (stderr || (err && err.message) || '').trim() });
     }, input);
@@ -25,26 +25,30 @@ const exists = (p) => { try { fs.accessSync(p); return true; } catch { return fa
 // ---------------------------------------------------------------- status
 
 // git status --porcelain=v2 -z: staged and unstaged files, conflicts, branch and upstream.
+// All in one round of git starts, each of which costs 100-300 ms on Windows with a virus scanner: nothing waits
+// for the repository root first, since every command works from a subfolder too and porcelain status gives
+// paths from the root wherever it runs.
 async function status(dir) {
-  const top = await git(dir, ['rev-parse', '--show-toplevel']);
-  if (!top.ok) return { repo: false };
-  const root = path.normalize(top.out.trim());
-  const [st, stash, last, common] = await Promise.all([
-    git(root, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all']),
-    git(root, ['stash', 'list', '-z', '--format=%gd%x1f%gs%x1f%ct']),
-    git(root, ['log', '-1', '--format=%B']),
-    git(root, ['rev-parse', '--path-format=absolute', '--git-common-dir']),
+  const [top, st, stash, last] = await Promise.all([
+    git(dir, ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir']),
+    git(dir, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all']),
+    git(dir, ['stash', 'list', '-z', '--format=%gd%x1f%gs%x1f%ct']),
+    git(dir, ['log', '-1', '--format=%B']),
   ]);
+  if (!top.ok) return { repo: false };
+  const [toplevel, common] = top.out.trim().split('\n');
+  const root = path.normalize(toplevel);
   const info = {
     repo: true, root, branch: null, detached: false, upstream: null, ahead: 0, behind: 0,
     staged: [], changes: [], conflicts: [], stashes: [], lastMessage: last.ok ? last.out.trim() : '',
-    hasCommits: last.ok, mainRoot: common.ok ? path.dirname(path.normalize(common.out.trim())) : root,
+    hasCommits: last.ok, mainRoot: common ? path.dirname(path.normalize(common)) : root,
   };
   const parts = st.out.split('\0');
   for (let i = 0; i < parts.length; i++) {
     const line = parts[i];
     if (!line) continue;
-    if (line.startsWith('# branch.head ')) {
+    if (line.startsWith('# branch.oid ')) info.sha = line.slice(13, 20); // shown when detached
+    else if (line.startsWith('# branch.head ')) {
       info.branch = line.slice(14);
       if (info.branch === '(detached)') { info.detached = true; info.branch = null; }
     } else if (line.startsWith('# branch.upstream ')) info.upstream = line.slice(18);
@@ -65,10 +69,6 @@ async function status(dir) {
       info.changes.push({ path: line.slice(2), orig: null, status: '?' });
     }
   }
-  if (info.detached) {
-    const sha = await git(root, ['rev-parse', '--short', 'HEAD']);
-    info.sha = sha.ok ? sha.out.trim() : '';
-  }
   if (stash.ok) {
     for (const rec of stash.out.split('\0').filter(Boolean)) {
       const [ref, subject, date] = rec.split('\x1f');
@@ -82,7 +82,7 @@ async function status(dir) {
 
 // Local and remote branches. "gone": the branch tracked a remote branch that no longer exists
 // (deleted after its pull request, found by fetch --prune). "worktree": the folder where the
-// branch is checked out, if not here.
+// branch is checked out, if not here. Sorted by name, case ignored, as Visual Studio lists them.
 async function branches(dir) {
   const fmt = ['%(refname)', '%(refname:short)', '%(upstream:short)', '%(upstream:track)', '%(worktreepath)',
     '%(HEAD)', '%(committerdate:unix)', '%(subject)'].join('%1f');
@@ -103,7 +103,8 @@ async function branches(dir) {
       });
     }
   }
-  return { local, remote };
+  const byName = (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+  return { local: local.sort(byName), remote: remote.sort(byName) };
 }
 
 // ---------------------------------------------------------------- worktrees
@@ -392,6 +393,12 @@ function register(ipcMain) {
   ipcMain.handle('gitx:branches', (_e, dir) => branches(dir));
   ipcMain.handle('gitx:worktrees', (_e, dir) => worktrees(dir));
   ipcMain.handle('gitx:op', (_e, dir, name, args) => op(dir, name, args));
+  // Auto fetch, as the Fetch button does it, but in the background: it never asks for credentials, not even in
+  // Git Credential Manager's window, so a sign-in that is needed fails, and the window stops fetching there.
+  ipcMain.handle('gitx:autofetch', async (_e, dir) => {
+    const r = await git(dir, ['fetch', '--all', '--prune'], { timeout: 60000, env: { GCM_INTERACTIVE: 'never' } });
+    return { ok: r.ok, signIn: !r.ok && /authentication|could not read (username|password)|terminal prompts disabled|permission denied|\b40[13]\b/i.test(r.err) };
+  });
   ipcMain.handle('gitx:diff', (_e, dir, args) => diff(dir, args));
   ipcMain.on('gitx:reveal', (_e, file) => require('electron').shell.showItemInFolder(file));
 }

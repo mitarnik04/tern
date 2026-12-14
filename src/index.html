@@ -82,7 +82,6 @@
           <div id="git-pill" class="chip-f hidden" data-i18n-title="top.git">
             <span data-icon="branch"></span>
             <span id="git-branch"></span>
-            <span class="chip-count" id="git-sync"></span>
           </div>
           <!-- the branch's pull request on GitHub or Azure DevOps; a click opens it -->
           <button id="pr-chip" class="chip-f hidden">
@@ -245,6 +244,7 @@
 
         <h3 data-i18n="set.sessions"></h3>
         <label class="row"><span data-i18n="set.notify"></span><select id="set-notifications"><option value="app" data-i18n="set.notify.app"></option><option value="windows" data-i18n="set.notify.windows"></option><option value="off" data-i18n="set.notify.off"></option></select></label>
+        <label class="row"><span data-i18n="set.autoFetch"></span><input type="checkbox" id="set-auto-fetch"></label>
         <label class="row"><span><span data-i18n="set.editor"></span><span class="info-tip" data-icon="info" data-i18n-title="set.editor.info"></span></span><input type="text" id="set-editor" spellcheck="false"></label>
 
         <h3 data-i18n="set.pins"></h3>

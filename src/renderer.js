@@ -217,7 +217,7 @@ function applyGrid() {
 }
 
 function watchScale() {
-  matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener('change', () => { applyGrid(); watchScale(); }, { once: true });
+  matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener('change', () => { applyGrid(); applyTermSize(); watchScale(); }, { once: true });
 }
 
 function termOptions() {
@@ -482,14 +482,16 @@ function activateTab(id) {
       tab.attention = false;
       tab.activity = false;
       scheduleFit(tab);
-      if (tab.view) tab.controller.refresh();
-      else setTimeout(() => tab.term.focus(), 0);
+      if (tab.view === 'worktrees') tab.controller.refresh(); // worktrees elsewhere are not watched
+      else if (!tab.view) setTimeout(() => tab.term.focus(), 0);
     }
   }
   renderTabs();
   updateTopbar();
+  // repositories are kept current by the watcher (see "repository refresh"); a folder without one may have become one
   const tab = activeTab();
-  if (tab) refreshGit(tab);
+  if (tab && !tab.git) refreshGit(tab);
+  else if (tab && Date.now() - (tab.prAt || 0) > 60000) refreshPr(tab, tab.git);
 }
 
 const activeTab = () => state.tabs.find((t) => t.id === state.activeId) || null;
@@ -503,6 +505,7 @@ function closeTab(id) {
   tab.wrap.remove();
   state.tabs.splice(idx, 1);
   forgetTab(id);
+  syncRepoWatch();
   dismissToast(id);
   if (state.activeId === id) {
     const next = state.tabs[idx] || state.tabs[idx - 1];
@@ -687,7 +690,8 @@ api.onFocusTab((id) => activateTab(id));
 window.addEventListener('focus', () => {
   const tab = activeTab();
   if (tab && tab.attention) { tab.attention = false; renderTabs(); }
-  tab?.controller?.refresh(); // changes made outside Tern meanwhile
+  for (const r of repos.values()) pumpRepo(r); // changes reported while Tern was in the background
+  if (tab?.view === 'worktrees') tab.controller.refresh();
 });
 
 // ---------------------------------------------------------------- drag & drop: drop files -> paste their paths
@@ -713,6 +717,7 @@ async function refreshGit(tab) {
     const changed = JSON.stringify(info) !== JSON.stringify(tab.git);
     if (info?.branch !== tab.git?.branch || info?.root !== tab.git?.root || Date.now() - (tab.prAt || 0) > 60000) refreshPr(tab, info);
     tab.git = info;
+    syncRepoWatch();
     if (changed) {
       renderTabs();
       if (tab.id === state.activeId) updateTopbar();
@@ -731,11 +736,83 @@ async function refreshPr(tab, info) {
   if (tab.id === state.activeId) updateTopbar();
 }
 
+// ================================================================ repository refresh
+
+// As in VS Code, without timers: the main process watches every repository open in a tab and reports a change after
+// 1 s of quiet. Its tabs (footer, sidebar, Git view) are refreshed then if Tern is in front and runs no git action
+// of its own there, at most once per 5 s; a change made while Tern is in the background waits until it is in front.
+const repos = new Map(); // lower-case root -> { root, pending, running, last, timer, fetchedAt, fetching, noFetch }
+let watchedRoots = '';
+
+function syncRepoWatch() {
+  const roots = [...new Map(state.tabs.filter((t) => t.git?.root).map((t) => [t.git.root.toLowerCase(), t.git.root])).values()];
+  const key = roots.map((r) => r.toLowerCase()).sort().join('|');
+  if (key === watchedRoots) return;
+  watchedRoots = key;
+  api.gitWatch(roots);
+  for (const root of roots) {
+    if (!repos.has(root.toLowerCase())) repos.set(root.toLowerCase(), { root, pending: false, running: false, last: 0, timer: null, fetchedAt: 0 });
+  }
+  for (const [k, r] of repos) if (!roots.some((root) => root.toLowerCase() === k)) { clearTimeout(r.timer); repos.delete(k); }
+}
+
+const repoFor = (dir) => [...repos.values()].find((r) => insidePath(dir, r.root));
+const repoBusy = (r) => r.fetching || state.tabs.some((t) => t.controller?.busy && insidePath(t.controller.dir, r.root));
+
+async function pumpRepo(r) {
+  if (!r.pending || r.running || !document.hasFocus() || repoBusy(r)) return; // taken up again on focus or after the action
+  const wait = r.last + 5000 - Date.now();
+  if (wait > 0) {
+    r.timer ??= setTimeout(() => { r.timer = null; pumpRepo(r); }, wait);
+    return;
+  }
+  r.pending = false;
+  r.running = true;
+  try {
+    await Promise.all(state.tabs.filter((t) => samePath(t.git?.root, r.root))
+      .map((t) => Promise.all([refreshGit(t), t.view === 'git' && t.controller.refresh()])));
+  } finally {
+    r.last = Date.now();
+    r.running = false;
+  }
+  pumpRepo(r);
+}
+
+api.onGitChanged((root) => {
+  const r = repos.get(root.toLowerCase());
+  if (r) { r.pending = true; pumpRepo(r); }
+});
+
+// After a git action of Tern's own, which refreshes its tabs itself: the watcher's echo of it waits out the pause,
+// and changes reported during the action are taken up now.
+function repoActionDone(dir) {
+  const r = repoFor(dir);
+  if (!r) return;
+  r.last = Date.now();
+  pumpRepo(r);
+}
+
+// Auto fetch, as VS Code's git.autofetch: each repository 3 minutes after its last fetch, if Tern is in front and no
+// git action of its own runs there. The refs it brings are reported by the watcher. A sign-in that fails stops it for
+// that repository until Tern restarts, instead of failing every 3 minutes.
 setInterval(() => {
-  const t = activeTab();
-  if (t && document.hasFocus()) { refreshGit(t); t.controller?.poll(); }
-}, 3000);
-setInterval(() => state.tabs.forEach((t) => t.id !== state.activeId && refreshGit(t)), 20000);
+  if (!state.config.autoFetch || !document.hasFocus()) return;
+  for (const r of repos.values()) {
+    if (!r.noFetch && !repoBusy(r) && Date.now() - r.fetchedAt >= 180000) autoFetch(r);
+  }
+}, 15000);
+
+async function autoFetch(r) {
+  r.fetching = api.gitAutoFetch(r.root);
+  const res = await r.fetching;
+  r.fetching = null;
+  r.fetchedAt = Date.now();
+  if (res.signIn) r.noFetch = true;
+  pumpRepo(r);
+}
+
+// a git action waits for an auto fetch in the same repository, as git would refuse two at once
+const repoFetchDone = (dir) => repoFor(dir)?.fetching || null;
 
 // ================================================================ keyboard
 
@@ -820,7 +897,11 @@ document.addEventListener('keydown', (e) => {
 
 // the diff view reads code in the terminal's font size, as Warp does
 function applyTermSize() {
-  document.documentElement.style.setProperty('--term-size', state.config.fontSize + 'px');
+  const root = document.documentElement.style, size = state.config.fontSize, dpr = window.devicePixelRatio;
+  root.setProperty('--term-size', size + 'px');
+  // Warp's 1.4 × the size, rounded to whole screen pixels: with a fraction (16 px at 100 %: 22.4) the rows
+  // come out 22 and 23 pixels high in turn
+  root.setProperty('--diff-line', Math.round(1.4 * size * dpr) / dpr + 'px');
 }
 
 function changeFontSize(delta) {
@@ -1517,6 +1598,9 @@ function updateTopbar() {
   $('#location').classList.toggle('hidden', !hasTab);
   document.querySelectorAll('.top-actions .icon-btn').forEach((b) => { b.disabled = !hasTab; b.style.opacity = hasTab ? '' : '0.35'; });
   $('#repo-tools').classList.toggle('hidden', !tab?.git?.branch);
+  // a view does not offer to open itself
+  $('#btn-git-view').classList.toggle('hidden', tab?.view === 'git');
+  $('#btn-wt-view').classList.toggle('hidden', tab?.view === 'worktrees');
   const pr = tab?.git?.branch ? tab.pr : null;
   $('#pr-chip').classList.toggle('hidden', !pr);
   if (pr) {
@@ -1534,7 +1618,8 @@ function updateTopbar() {
     `<span class="seg ${i === parts.length - 1 ? 'last' : ''}">${esc(p)}</span>`).join('<span class="sep">/</span>')}</span>`;
   $('#location').title = `${tab.cwd}\n${t('top.explorer')}`;
 
-  const g = tab.git;
+  // the Git view shows branch and changes itself, larger
+  const g = tab.view === 'git' ? null : tab.git;
   $('#git-pill').classList.toggle('hidden', !g?.branch);
   $('#git-diff').classList.toggle('hidden', !g?.changed);
   if (g?.changed) {
@@ -1545,7 +1630,6 @@ function updateTopbar() {
   }
   if (g?.branch) {
     $('#git-branch').textContent = g.branch;
-    $('#git-sync').textContent = [g.ahead ? `↑${g.ahead}` : '', g.behind ? `↓${g.behind}` : ''].filter(Boolean).join(' ');
     $('#git-pill').title = t('git.branch', { branch: g.branch }) + (g.changed ? t('git.changed', { n: g.changed }) : t('git.clean'))
       + (g.ahead ? t('git.ahead', { n: g.ahead }) : '') + (g.behind ? t('git.behind', { n: g.behind }) : '');
   }
@@ -1821,6 +1905,7 @@ function openSettings() {
   $('#set-depth').value = c.scanDepth;
   $('#set-all-subfolders').checked = c.listAllSubfolders;
   $('#set-pretty-prompt').checked = c.prettyPrompt;
+  $('#set-auto-fetch').checked = c.autoFetch;
   $('#set-notifications').value = c.notifications;
   $('#settings').classList.remove('hidden');
 }
@@ -1961,6 +2046,7 @@ function bindSettings() {
     rescan();
   });
   $('#set-pretty-prompt').addEventListener('change', (e) => setConfig({ prettyPrompt: e.target.checked }));
+  $('#set-auto-fetch').addEventListener('change', (e) => setConfig({ autoFetch: e.target.checked }));
   $('#set-notifications').addEventListener('change', (e) => setConfig({ notifications: e.target.value }));
   $('#set-all-subfolders').addEventListener('change', async (e) => {
     await setConfig({ listAllSubfolders: e.target.checked });

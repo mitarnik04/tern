@@ -299,6 +299,24 @@ function sortFiles(list) {
 const branchIcon = (badge, title) => `<span class="gv-bricon" title="${esc(title)}">${icon('branch')}${
   badge ? `<span class="gv-bdg ${badge}">${icon(badge === 'up' ? 'arrow-up' : 'globe')}</span>` : ''}</span>`;
 
+// Branches with a "/" in their name (feat/login) in folders, as Visual Studio shows them: folders stand among the
+// branches by their name, case ignored ("Bugfix" and "bugfix/x" before "dev").
+function branchTree(items, nameOf) {
+  const root = { kids: new Map() };
+  for (const b of items) {
+    const parts = nameOf(b).split('/');
+    let node = root;
+    parts.slice(0, -1).forEach((part, i) => {
+      if (!node.kids.has('/' + part)) node.kids.set('/' + part, { name: part, path: parts.slice(0, i + 1).join('/'), kids: new Map(), n: 0 });
+      node = node.kids.get('/' + part);
+      node.n++;
+      if (b.current) node.current = true;
+    });
+    node.kids.set(nameOf(b), { branch: b, leaf: parts.at(-1) });
+  }
+  return root;
+}
+
 const statusLetter = (s) => (s === '?' ? 'A' : s);
 
 // Small modal dialog. Resolves with the value of the clicked button, or null.
@@ -368,6 +386,7 @@ class ViewBase {
 
   async run(name, args = {}, okText = '') {
     this.setBusy(name);
+    await repoFetchDone(this.dir);
     const r = await api.gitOp(this.dir, name, args);
     this.setBusy(null);
     if (!r.ok) this.error(r.err);
@@ -376,6 +395,7 @@ class ViewBase {
     refreshGit(this.tab);
     // terminal sessions in the same repository show the new branch and counts right away
     for (const x of state.tabs) if (x !== this.tab && !x.view && insidePath(x.cwd, this.dir)) refreshGit(x);
+    repoActionDone(this.dir);
     return r;
   }
 
@@ -396,8 +416,13 @@ class GitView extends ViewBase {
     this.detail = { mode: 'branches', file: null };
     this.collapsed = new Set(JSON.parse(localStorage.getItem('gvCollapsed') || '[]'));
     this.filter = '';
+    // remotes are collapsed until opened: their branches are rarely needed and long
+    this.openRemotes = new Set(JSON.parse(localStorage.getItem('gvRemotesOpen') || '[]'));
+    // folders opened or closed by hand; the others are closed, except the one with the current branch
+    this.folders = new Map(JSON.parse(localStorage.getItem('gvFolders') || '[]'));
     this.el.classList.add('gv');
     this.el.innerHTML = `
+      <div class="gv-progress"></div>
       <section class="gv-left">
         <div class="gv-bar">
           <button class="gv-branch" data-act="pick-branch">
@@ -424,6 +449,15 @@ class GitView extends ViewBase {
       <section class="gv-right"></section>`;
     this.msg = this.el.querySelector('.gv-msg');
     this.amend = this.el.querySelector('.gv-amend input');
+    // loading state until show(): placeholders where the branch, its upstream and the lists will be
+    this.loading = true;
+    this.el.classList.add('loading');
+    this.el.querySelector('.gv-branch-name').innerHTML = '<span class="skel" style="width: 76px"></span>';
+    this.el.querySelector('.gv-ab').innerHTML = '<span class="skel" style="width: 128px"></span>';
+    this.el.querySelector('.gv-lists').innerHTML = `<div class="skel-head"><span class="skel" style="width: 92px"></span></div>${skelRows(4)}`;
+    this.renderCommitButton();
+    this.renderDetail();
+    this.el.querySelector('.gv-blist').innerHTML = `<div class="skel-head"><span class="skel" style="width: 52px"></span></div>${skelRows(2, 'skel-row br')}`;
     this.msg.addEventListener('input', () => this.renderCommitButton());
     this.msg.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && e.ctrlKey) { e.preventDefault(); this.commit(); }
@@ -441,17 +475,25 @@ class GitView extends ViewBase {
   }
 
   async refresh() {
-    const [st, br] = await Promise.all([api.gitStatus(this.dir), api.gitBranches(this.dir)]);
-    this.status = st;
-    this.branchData = br;
-    this.render();
+    if (this.loading) return; // openRepoView brings the first data
+    // the data shown stays until the new one is there; a thin line, as VS Code shows while its status runs, tells
+    // that it is coming; only after 300 ms, so a quick refresh does not flicker
+    const line = setTimeout(() => this.el.classList.add('refreshing'), 300);
+    try {
+      const [status, branches] = await Promise.all([api.gitStatus(this.dir), api.gitBranches(this.dir)]);
+      this.show({ status, branches });
+    } finally {
+      clearTimeout(line);
+      this.el.classList.remove('refreshing');
+    }
   }
 
-  // the light poll while the view is visible: only the status
-  async poll() {
-    if (this.busy) return;
-    const st = await api.gitStatus(this.dir);
-    if (JSON.stringify(st) !== JSON.stringify(this.status)) { this.status = st; this.render(); }
+  show({ status, branches }) {
+    this.loading = false;
+    this.el.classList.remove('loading');
+    this.status = status;
+    this.branchData = branches;
+    this.render();
   }
 
   render() {
@@ -573,18 +615,19 @@ class GitView extends ViewBase {
         <button class="scope-btn danger" data-act="delete-gone">${esc(t('gv.goneDelete'))}</button>`;
     }
     const here = (wt) => wt && insidePath(this.dir, wt);
-    const localRows = local.filter((b) => match(b.name)).map((b) => {
+    // in a folder only the last part of the name shows; the whole name is its tooltip
+    const nameEl = (full, leaf) => `<span class="gv-brname"${leaf !== full ? ` title="${esc(full)}"` : ''}>${esc(leaf)}</span>`;
+    const localRows = this.renderTree(branchTree(local.filter((b) => match(b.name)), (b) => b.name), 'local:', 0, (b, leaf, d) => {
+      // incoming and outgoing commits are counted in the header, for the branch you are on
       const badges = [];
-      if (b.ahead) badges.push(`<span class="gv-num" title="${esc(t('gv.outgoing', { n: b.ahead }))}">${icon('arrow-up')}${b.ahead}</span>`);
-      if (b.behind) badges.push(`<span class="gv-num" title="${esc(t('gv.incoming', { n: b.behind }))}">${icon('arrow-down')}${b.behind}</span>`);
       if (b.worktree && !here(b.worktree)) badges.push(`<span class="gv-badge wt" title="${esc(b.worktree)}">${icon('worktree')}${esc(t('gv.inWorktree', { name: basename(b.worktree) }))}</span>`);
       return `
-        <div class="gv-br ${b.current ? 'current' : ''}" data-kind="local" data-branch="${esc(b.name)}">
-          ${branchIcon(b.upstream && !b.gone ? 'up' : null, b.gone ? t('gv.gone.title') : b.upstream ? t('gv.tracked', { up: b.upstream }) : t('gv.localOnly'))}<span class="gv-brname">${esc(b.name)}</span>${badges.join('')}
+        <div class="gv-br ${b.current ? 'current' : ''}" data-kind="local" data-branch="${esc(b.name)}" style="--d: ${d}">
+          ${branchIcon(b.upstream && !b.gone ? 'up' : null, b.gone ? t('gv.gone.title') : b.upstream ? t('gv.tracked', { up: b.upstream }) : t('gv.localOnly'))}${nameEl(b.name, leaf)}${badges.join('')}
           <span class="gv-brdate" title="${esc(b.subject)}">${esc(ago(b.date))}</span>
           <button class="icon-btn gv-brmore" data-act="branch-menu" title="${esc(t('gv.more'))}">${icon('more')}</button>
         </div>`;
-    }).join('');
+    });
     // remote branches grouped by remote, like remotes/origin in Visual Studio
     const byRemote = new Map();
     for (const r of remote.filter((x) => match(x.name))) {
@@ -592,15 +635,36 @@ class GitView extends ViewBase {
       if (!byRemote.has(name)) byRemote.set(name, []);
       byRemote.get(name).push(r);
     }
-    const remoteHtml = [...byRemote].map(([name, rows]) => `
-      <div class="gv-group">${icon('download')}${esc(name)}</div>
-      ${rows.map((r) => `
-        <div class="gv-br remote" data-kind="remote" data-branch="${esc(r.name)}">
-          ${branchIcon('remote', t('gv.remoteBranch'))}<span class="gv-brname">${esc(r.name.slice(name.length + 1))}</span>
+    const remoteHtml = [...byRemote].map(([name, rows]) => {
+      // a filter searches them even when collapsed
+      const open = this.openRemotes.has(name) || !!f;
+      return `
+      <div class="gv-group toggle ${open ? 'open' : ''}" data-act="toggle-remote" data-remote="${esc(name)}">${icon('chevron-down')}${icon('download')}${esc(name)}<span class="gv-group-n">${rows.length}</span></div>
+      ${open ? this.renderTree(branchTree(rows, (r) => r.name.slice(name.length + 1)), `remote:${name}/`, 0, (r, leaf, d) => `
+        <div class="gv-br remote" data-kind="remote" data-branch="${esc(r.name)}" style="--d: ${d}">
+          ${branchIcon('remote', t('gv.remoteBranch'))}${nameEl(r.name, leaf)}
           <span class="gv-brdate" title="${esc(r.subject)}">${esc(ago(r.date))}</span>
           <button class="icon-btn gv-brmore" data-act="branch-menu" title="${esc(t('gv.more'))}">${icon('more')}</button>
-        </div>`).join('')}`).join('');
+        </div>`) : ''}`;
+    }).join('');
     list.innerHTML = `<div class="gv-group">${icon('folder')}${esc(t('gv.local'))}</div>${localRows}${remoteHtml}`;
+  }
+
+  // rows of a branch folder tree; a filter opens every folder with a match
+  renderTree(node, scope, d, row) {
+    let html = '';
+    const name = (k) => k.name ?? k.leaf;
+    for (const kid of [...node.kids.values()].sort((a, b) => name(a).localeCompare(name(b), undefined, { sensitivity: 'base' }))) {
+      if (kid.branch) { html += row(kid.branch, kid.leaf, d); continue; }
+      const key = scope + kid.path;
+      const open = !!this.filter || (this.folders.get(key) ?? !!kid.current);
+      html += `
+        <div class="gv-folder ${open ? 'open' : ''}" data-act="toggle-folder" data-folder="${esc(key)}" style="--d: ${d}">
+          ${icon('chevron-down')}${icon('folder')}<span class="gv-brname">${esc(kid.name)}</span><span class="gv-group-n">${kid.n}</span>
+        </div>`;
+      if (open) html += this.renderTree(kid, scope, d + 1, row);
+    }
+    return html;
   }
 
   async showDiff(file, sec) {
@@ -691,6 +755,19 @@ class GitView extends ViewBase {
             'sep'] : []),
           { icon: 'archive', label: t('gv.stashAll'), action: () => this.stashAll() },
         ]);
+      }
+      case 'toggle-folder': {
+        if (this.filter) return; // the filter keeps them open
+        const el = e.target.closest('[data-folder]');
+        this.folders.set(el.dataset.folder, !el.classList.contains('open'));
+        localStorage.setItem('gvFolders', JSON.stringify([...this.folders]));
+        return this.renderBranchList();
+      }
+      case 'toggle-remote': {
+        const name = e.target.closest('[data-remote]').dataset.remote;
+        if (this.openRemotes.has(name)) this.openRemotes.delete(name); else this.openRemotes.add(name);
+        localStorage.setItem('gvRemotesOpen', JSON.stringify([...this.openRemotes]));
+        return this.renderBranchList();
       }
       case 'toggle-sec': {
         if (e.target.closest('.gv-sec-actions')) return;
@@ -835,6 +912,7 @@ class GitView extends ViewBase {
       if (!mode) return;
     }
     this.setBusy('switch');
+    await repoFetchDone(this.dir);
     let r = await api.gitOp(this.dir, 'switch', { branch, remote, mode });
     this.setBusy(null);
     if (!r.ok && mode === 'bring' && /overwritten|would be overwritten|commit your changes or stash/i.test(r.err)) {
@@ -851,6 +929,7 @@ class GitView extends ViewBase {
     await this.refresh();
     refreshGit(this.tab);
     for (const x of state.tabs) if (x !== this.tab && !x.view && insidePath(x.cwd, this.dir)) refreshGit(x);
+    repoActionDone(this.dir);
   }
 
   async newBranch(base) {
@@ -1091,18 +1170,34 @@ class WorktreesView extends ViewBase {
         <button class="icon-btn" data-act="refresh" title="${esc(t('wv.refresh'))}">${icon('refresh')}</button>
       </div>
       <div class="gv-info hidden"></div>
-      <div class="wv-list"></div>`;
+      <div class="wv-list">
+        <div class="wv-item">
+          <div class="wv-icon"></div>
+          <div class="wv-main">
+            <div class="wv-name"><span class="skel" style="width: 140px"></span></div>
+            <div class="wv-branch"><span class="skel" style="width: 84px"></span></div>
+            <div class="wv-path"><span class="skel" style="width: 240px"></span></div>
+          </div>
+        </div>
+      </div>`;
+    this.loading = true;
+    this.el.classList.add('loading');
     this.el.addEventListener('click', (e) => this.onClick(e));
   }
 
   async refresh() {
-    const r = await api.gitWorktrees(this.dir);
+    if (this.loading) return; // openRepoView brings the first data
+    this.show(await api.gitWorktrees(this.dir));
+  }
+
+  show(r) {
+    this.loading = false;
+    this.el.classList.remove('loading');
+    this.el.querySelector('.wv-repo').textContent = prettyPath(this.dir); // the repository's main folder, known now
     this.list = r.list || [];
     if (r.error) this.error(r.error);
     this.render();
   }
-
-  poll() { /* worktrees change rarely: refreshed on activation, focus and after actions */ }
 
   render() {
     const listEl = this.el.querySelector('.wv-list');
@@ -1193,16 +1288,36 @@ class WorktreesView extends ViewBase {
 const VIEWS = { git: GitView, worktrees: WorktreesView };
 
 // Opens the Git or Worktrees session of the repository dir is in; an open one is brought forward.
+// The tab opens at once in its loading state. Its data comes with the status in one round of git starts, each
+// of which costs 100-300 ms on Windows with a virus scanner; both work from any folder of the repository.
 async function openRepoView(kind, dir) {
-  const st = await api.gitStatus(dir);
-  if (!st?.repo) return null;
-  const root = kind === 'worktrees' ? st.mainRoot : st.root;
-  const open = state.tabs.find((x) => x.view === kind && samePath(x.cwd, root));
+  // a view of this repository that is open already, found without git when the folder's repository is known
+  const known = state.tabs.find((x) => samePath(x.cwd, dir) && x.git?.root)?.git.root;
+  const open = known && state.tabs.find((x) => x.view === kind && samePath(x.cwd, known));
   if (open) { activateTab(open.id); return open; }
-  return openViewTab({ kind, cwd: root });
+  const before = state.activeId;
+  const tab = openViewTab({ kind, cwd: dir });
+  const [st, data] = await Promise.all([api.gitStatus(dir), kind === 'worktrees' ? api.gitWorktrees(dir) : api.gitBranches(dir)]);
+  if (!state.tabs.includes(tab)) return null; // closed while loading
+  const root = st?.repo && (kind === 'worktrees' ? st.mainRoot : st.root);
+  const other = root && state.tabs.find((x) => x !== tab && x.view === kind && samePath(x.cwd, root));
+  if (!root || other) {
+    closeTab(tab.id);
+    const back = other || state.tabs.find((x) => x.id === before);
+    if (back) activateTab(back.id);
+    return other || null;
+  }
+  tab.cwd = tab.startCwd = tab.controller.dir = root;
+  tab.controller.show(kind === 'worktrees' ? data : { status: st, branches: data });
+  renderTabs();
+  updateTopbar();
+  return tab;
 }
 
 function mountView(tab) {
   tab.controller = new VIEWS[tab.view](tab);
-  tab.controller.refresh();
 }
+
+// placeholder rows while a view loads, shaped like the rows that follow
+const skelRows = (n, cls = 'skel-row') => Array.from({ length: n }, (_, i) =>
+  `<div class="${cls}"><span class="skel" style="width: ${[58, 44, 66, 50][i % 4]}%"></span></div>`).join('');

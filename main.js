@@ -7,6 +7,7 @@ const fsp = fs.promises;
 const os = require('os');
 const { spawn } = require('child_process');
 const { execFileOff } = require('./exec-off'); // process starts off the main thread
+const { watchRepos } = require('./repo-watch'); // repository watching off the main thread
 const pty = require('node-pty');
 
 // ---------------------------------------------------------------- config
@@ -61,6 +62,7 @@ const DEFAULT_CONFIG = {
   opencodeArgs: '',
   opencodeTernTheme: true, // start OpenCode with the theme "tern", made from the active Tern theme
   editorCommand: 'code',
+  autoFetch: true,       // git fetch every 3 minutes in the repositories open in tabs, as VS Code's git.autofetch
   scanDepth: 2,
   listAllSubfolders: true,
   sidebarWidth: 290,
@@ -504,9 +506,11 @@ function cleanRecent() {
 
 // ---------------------------------------------------------------- git
 
+// GIT_OPTIONAL_LOCKS=0: git status leaves the index alone (no index.lock), so it neither collides with a git command
+// running in a session nor shows up as a change to the repository watcher
 function run(cmd, args, cwd, timeout = 4000) {
   return new Promise((resolve) => {
-    execFileOff(cmd, args, { cwd, timeout, windowsHide: true }, (err, stdout) => resolve(err ? null : stdout));
+    execFileOff(cmd, args, { cwd, timeout, windowsHide: true, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } }, (err, stdout) => resolve(err ? null : stdout));
   });
 }
 
@@ -564,6 +568,12 @@ ipcMain.handle('git:info', async (_e, dir) => {
   if (info.changed) await countLines(info, dir, untracked);
   return info;
 });
+
+// ---------------------------------------------------------------- repository watching
+
+// the window says which repositories its tabs show; a change in one is reported to it (see repo-watch.js)
+const setWatchedRepos = watchRepos((root) => win?.webContents.send('git:changed', root));
+ipcMain.on('git:watch', (_e, roots) => setWatchedRepos(roots));
 
 // ---------------------------------------------------------------- project scanner
 
