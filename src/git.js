@@ -64,9 +64,6 @@ Object.assign(window.I18N.de, {
   'gv.localOnly': 'Nur lokal, noch nicht gepusht',
   'gv.goneBanner': '{n} lokale Branches gibt es auf dem Remote nicht mehr',
   'gv.goneDelete': 'Alle löschen',
-  'gv.findGone': 'Gelöschte Remote-Branches suchen',
-  'gv.findGone.title': 'git fetch --prune: zeigt lokale Branches, deren Remote-Branch gelöscht wurde',
-  'gv.noneGone': 'Alle lokalen Branches gibt es auch auf dem Remote.',
   'gv.back': 'Zurück zu den Branches',
   'gv.side.index': 'gestagt',
   'gv.side.work': 'Arbeitsverzeichnis',
@@ -197,9 +194,6 @@ Object.assign(window.I18N.en, {
   'gv.localOnly': 'Local only, not pushed yet',
   'gv.goneBanner': '{n} local branches no longer exist on the remote',
   'gv.goneDelete': 'Delete all',
-  'gv.findGone': 'Find deleted remote branches',
-  'gv.findGone.title': 'git fetch --prune: shows local branches whose remote branch was deleted',
-  'gv.noneGone': 'Every local branch still exists on the remote.',
   'gv.back': 'Back to branches',
   'gv.side.index': 'staged',
   'gv.side.work': 'working tree',
@@ -556,8 +550,6 @@ class GitView extends ViewBase {
         <div class="gv-detail-head">
           <span class="gv-title">${esc(t('gv.branches'))}</span>
           <input class="gv-filter" placeholder="${esc(t('gv.filter'))}" spellcheck="false">
-          <button class="scope-btn" data-act="find-gone" data-busy-for="find-gone" title="${esc(t('gv.findGone.title'))}">${icon('fetch')}${esc(t('gv.findGone'))}</button>
-          <button class="scope-btn" data-act="new-branch">${icon('plus')}${esc(t('gv.newBranch'))}</button>
         </div>
         <div class="gv-gone hidden"></div>
         <div class="gv-blist"></div>`;
@@ -683,7 +675,6 @@ class GitView extends ViewBase {
         const r = e.target.closest('button').getBoundingClientRect();
         return showMenu(r.left, r.bottom + 4, [
           { icon: 'archive', label: t('gv.stashAll'), action: () => this.stashAll() },
-          { icon: 'fetch', label: t('gv.findGone'), action: () => this.findGone() },
           'sep',
           { icon: 'worktree', label: t('gv.wtTitle'), action: () => openRepoView('worktrees', this.dir) },
         ]);
@@ -717,8 +708,6 @@ class GitView extends ViewBase {
       case 'back': this.detail = { mode: 'branches', file: null }; this.el.querySelector('.gv-right').innerHTML = ''; this.renderLists(); return this.renderDetail();
       case 'prev-change': return this.gotoBlock((this.blockIndex - 1 + this.blockCount) % this.blockCount);
       case 'next-change': return this.gotoBlock((this.blockIndex + 1) % this.blockCount);
-      case 'find-gone': return this.findGone();
-      case 'new-branch': return this.newBranch(this.status?.branch || 'HEAD');
       case 'delete-gone': return this.deleteGone();
       case 'branch-menu': {
         const br = e.target.closest('.gv-br');
@@ -914,13 +903,6 @@ class GitView extends ViewBase {
       buttons: [{ label: t('gv.del.ok'), kind: 'danger primary', value: true }, { label: t('gv.cancel'), value: null }],
     });
     if (ok) this.run('deleteRemoteBranch', { name }, t('gv.ok.deleted', { n: 1 }));
-  }
-
-  async findGone() {
-    const r = await this.run('fetch', {});
-    if (!r.ok) return;
-    const gone = this.branchData.local.filter((b) => b.gone);
-    this.info(gone.length ? t('gv.goneBanner', { n: gone.length }) : t('gv.noneGone'));
   }
 
   async deleteGone() {

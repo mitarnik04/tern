@@ -15,7 +15,6 @@ const state = {
   projects: { roots: [] },
   launcherScope: null,
   filter: '',
-  closedGroups: new Set(JSON.parse(localStorage.getItem('closedGroups') || '[]')),
 };
 const ptyToTab = new Map();
 let tabSeq = 0;
@@ -1244,15 +1243,6 @@ function projectRow(p, { showRel = false } = {}) {
     </div>`;
 }
 
-function group(key, title, count, body) {
-  const open = !state.closedGroups.has(key);
-  return `
-    <div class="group ${open ? 'open' : ''}" data-group="${esc(key)}">
-      <div class="group-head">${icon('chevron', 'chev')}<span>${esc(title)}</span><span class="count">${count ?? ''}</span></div>
-      <div class="group-body">${body}</div>
-    </div>`;
-}
-
 // ---------------------------------------------------------------- sidebar: one entry per pinned folder
 
 function renderPins() {
@@ -1354,36 +1344,20 @@ function renderProjects() {
     return;
   }
 
-  let html = '';
-  const recent = Object.entries(state.config.recent || {})
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 5)
-    .map(([dir]) => findProject(dir) || { path: dir, name: basename(dir), types: [], branch: null });
-  if (recent.length) html += group('recent', t('launch.recent'), '', recent.map((p) => projectRow(p)).join(''));
-
-  for (const root of roots) {
-    const rows = [root.self ? projectRow({ ...root.self, name: t('launch.self', { name: root.name }) }) : '',
-      ...root.projects.map((p) => projectRow(p, { showRel: true }))].join('');
-    const body = root.missing ? `<div class="group-missing">${t('launch.missing')}</div>` : rows;
-    html += group('root:' + root.root, root.name, root.projects.length, body);
-  }
-
-  if (!roots.length) {
-    html += `<div class="group-empty" style="padding:12px 10px">${t('launch.empty')}</div>`;
-  }
-  el.innerHTML = html;
+  // Without a search only where you worked lately, the current project first; every other project
+  // is found by typing (the pinned folders in the sidebar list them too).
+  const here = hereDir();
+  const hereProject = here && allProjects().filter((p) => insidePath(here, p.path)).sort((a, b) => b.path.length - a.path.length)[0];
+  const recentDirs = Object.entries(state.config.recent || {}).sort((a, b) => b[1] - a[1]).map(([dir]) => dir);
+  const dirs = [hereProject?.path || here, ...recentDirs]
+    .filter((d, i, all) => d && all.findIndex((x) => x && samePath(x, d)) === i)
+    .slice(0, 5);
+  const rows = dirs.map((dir) => findProject(dir) || { path: dir, name: basename(dir), types: [], branch: null });
+  if (rows.length) el.innerHTML = `<div class="sub-label">${t('launch.recent')}</div>` + rows.map((p) => projectRow(p)).join('');
+  else el.innerHTML = roots.length ? '' : `<div class="group-empty" style="padding:12px 10px">${t('launch.empty')}</div>`;
 }
 
 $('#project-groups').addEventListener('click', (e) => {
-  const head = e.target.closest('.group-head');
-  if (head) {
-    const g = head.parentElement;
-    const key = g.dataset.group;
-    g.classList.toggle('open');
-    if (g.classList.contains('open')) state.closedGroups.delete(key); else state.closedGroups.add(key);
-    localStorage.setItem('closedGroups', JSON.stringify([...state.closedGroups]));
-    return;
-  }
   const row = e.target.closest('[data-path]');
   if (!row) return;
   const act = e.target.closest('[data-act]')?.dataset.act;
@@ -1392,11 +1366,6 @@ $('#project-groups').addEventListener('click', (e) => {
 });
 
 $('#project-groups').addEventListener('contextmenu', (e) => {
-  const head = e.target.closest('.group-head');
-  if (head && head.parentElement.dataset.group.startsWith('root:')) {
-    showMenu(e.clientX, e.clientY, folderMenu(head.parentElement.dataset.group.slice(5)));
-    return;
-  }
   const row = e.target.closest('[data-path]');
   if (row) showMenu(e.clientX, e.clientY, folderMenu(row.dataset.path));
 });
@@ -1424,6 +1393,14 @@ function openLauncher(scope = null, anchorEl = null) {
   input.placeholder = scope ? t('launch.searchIn', { name: findPin(scope)?.name || t('launch.folder') }) : t('launch.search');
   launcher.classList.remove('hidden');
   renderProjects();
+  // folders created since the last scan turn up without a manual rescan
+  api.scanProjects().then((projects) => {
+    if (JSON.stringify(projects) === JSON.stringify(state.projects)) return;
+    state.projects = projects;
+    renderPins();
+    renderWelcome();
+    if (launcherOpen()) renderProjects();
+  });
 
   const btn = $('#btn-launch');
   btn.classList.toggle('open', !scope);
@@ -1999,9 +1976,7 @@ async function init() {
 
   $('#btn-new-shell').addEventListener('click', () => openTab({ cwd: hereDir() || state.appInfo.home, kind: 'shell' }));
   $('#btn-add-pin').addEventListener('click', () => pinFolders());
-  $('#btn-add-root').addEventListener('click', () => pinFolders());
   $('#btn-welcome-add-root').addEventListener('click', () => pinFolders());
-  $('#btn-rescan').addEventListener('click', rescan);
   $('#btn-settings').addEventListener('click', openSettings);
   $('#btn-launch').addEventListener('click', toggleLauncher);
   $('#btn-palette').addEventListener('click', openPalette);
@@ -2016,7 +1991,6 @@ async function init() {
   });
   $('#btn-here-shell').addEventListener('click', () => hereDir() && openTab({ cwd: hereDir(), kind: 'shell' }));
   $('#btn-here-editor').addEventListener('click', () => hereDir() && api.openEditor(hereDir()));
-  $('#btn-here-explorer').addEventListener('click', () => hereDir() && api.openExplorer(hereDir()));
   $('#location').addEventListener('click', () => hereDir() && api.openExplorer(hereDir()));
   $('#pr-chip').addEventListener('click', () => { const pr = activeTab()?.pr; if (pr) api.openExternal(pr.url); });
   $('#btn-git-view').addEventListener('click', () => hereDir() && openRepoView('git', hereDir()));
