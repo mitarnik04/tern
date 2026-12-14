@@ -145,13 +145,14 @@ function createWindow() {
       spellcheck: false, // a terminal has no use for it; it loads dictionaries
     },
   });
-  if (w.maximized) win.maximize();
   // No app menu: its default accelerators (Ctrl+R, Ctrl+W …) would steal keys from the terminal.
   Menu.setApplicationMenu(null);
   win.webContents.on('before-input-event', (_e, input) => {
     if (input.type === 'keyDown' && input.key === 'F12') win.webContents.toggleDevTools();
   });
-  win.once('ready-to-show', () => win.show());
+  // Shown with its first painted frame (the start screen). maximize() shows a hidden window at once, so it
+  // waits too: called earlier, the window stood empty until the page painted, after an update for many seconds.
+  win.once('ready-to-show', () => (w.maximized ? win.maximize() : win.show()));
   win.webContents.on('console-message', (e) => {
     if (e.level === 'warning' || e.level === 'error') console.log(`[renderer:${e.level}] ${e.message}`);
   });
@@ -656,11 +657,13 @@ ipcMain.on('titlebar:colors', (_e, symbolColor, dark) => {
   try { win?.setTitleBarOverlay({ color: '#00000000', symbolColor, height: 32 }); } catch { /* ignore */ }
 });
 
-ipcMain.handle('clipboard:read', () => ({
-  text: clipboard.readText(),
-  hasImage: !clipboard.readImage().isEmpty(),
-}));
-ipcMain.on('clipboard:write', (_e, text) => { if (typeof text === 'string') clipboard.writeText(text); });
+// Electron's clipboard is asynchronous (since 45); readImage no longer exists, has() tells whether
+// there is a picture to hand to the agent.
+ipcMain.handle('clipboard:read', async () => {
+  const text = await clipboard.readText().catch(() => '');
+  return { text, hasImage: !text && await clipboard.has('image/png').catch(() => false) };
+});
+ipcMain.on('clipboard:write', (_e, text) => { if (typeof text === 'string') clipboard.writeText(text).catch(() => {}); });
 
 ipcMain.on('open:explorer', (_e, dir) => shell.openPath(dir));
 
