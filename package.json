@@ -1,7 +1,7 @@
 {
   "name": "tern",
   "productName": "Tern",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "A calm Windows terminal for coding agents (Claude Code, OpenCode): project sidebar, sessions, themes and in-app notifications",
   "main": "main.js",
   "private": true,
