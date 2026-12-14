@@ -190,12 +190,43 @@ window.addEventListener('focus', () => document.body.classList.remove('paused'))
 
 // ================================================================ terminals
 
+// The grid as Warp lays it out, for any font: a cell is the font's advance rounded to whole device pixels, a row
+// 1.2 × the font size. xterm floors the advance instead (Hack 16: 9 px for 9.63, so the letters crowd together)
+// and multiplies the font's own line height, which differs from font to font (Hack 1.16, Lucida Console 1.0).
+// Both are corrected with xterm's own options, from the font measured the way xterm measures it. Depends on the
+// screen's scale, so it is recalculated when the window moves to a monitor with another one.
+const measureCtx = new OffscreenCanvas(1, 1).getContext('2d');
+function gridOptions(fontFamily, fontSize) {
+  const dpr = window.devicePixelRatio;
+  measureCtx.font = `${fontSize}px ${fontFamily}`;
+  const m = measureCtx.measureText('W');
+  const advance = m.width * dpr;
+  const charHeight = Math.ceil((m.fontBoundingBoxAscent + m.fontBoundingBoxDescent) * dpr);
+  const row = Math.round(1.2 * fontSize * dpr);
+  return {
+    letterSpacing: Math.round(advance) - Math.floor(advance), // device pixels in xterm's WebGL renderer
+    // xterm floors charHeight × lineHeight, so aim at the middle of the pixel; it cannot go below the font's own
+    // height (lineHeight >= 1), so fonts with a taller one (Cascadia Mono) keep that
+    lineHeight: Math.max(1, (row + 0.5) / charHeight),
+  };
+}
+
+function applyGrid() {
+  const { letterSpacing, lineHeight } = termOptions();
+  for (const tab of state.tabs) if (tab.term) { Object.assign(tab.term.options, { letterSpacing, lineHeight }); scheduleFit(tab); }
+}
+
+function watchScale() {
+  matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener('change', () => { applyGrid(); watchScale(); }, { once: true });
+}
+
 function termOptions() {
   const c = state.config;
+  const fontFamily = `"${c.fontFamily}", Hack, "Cascadia Mono", Consolas, monospace`;
   return {
-    fontFamily: `"${c.fontFamily}", Hack, "Cascadia Mono", Consolas, monospace`,
+    fontFamily,
     fontSize: c.fontSize,
-    lineHeight: 1.2, // Warp's default line height
+    ...gridOptions(fontFamily, c.fontSize),
     cursorBlink: true,
     cursorStyle: c.cursorStyle,
     cursorInactiveStyle: 'outline',
@@ -797,6 +828,7 @@ function changeFontSize(delta) {
   setConfig({ fontSize: size });
   applyTermSize();
   for (const tab of state.tabs) if (tab.term) { tab.term.options.fontSize = size; scheduleFit(tab); }
+  applyGrid();
 }
 
 function toggleSidebar() {
@@ -1876,6 +1908,7 @@ function bindSettings() {
     const fontFamily = name.trim() || 'Hack';
     setConfig({ fontFamily });
     applyTermOption('fontFamily', termOptions().fontFamily);
+    applyGrid();
     applyTheme();
     renderFontPick(fontFamily);
   };
@@ -1902,6 +1935,7 @@ function bindSettings() {
     setConfig({ fontSize });
     applyTermSize();
     applyTermOption('fontSize', fontSize);
+    applyGrid();
   });
   $('#set-cursor').addEventListener('change', (e) => { setConfig({ cursorStyle: e.target.value }); applyTermOption('cursorStyle', e.target.value); });
   $('#set-shell').addEventListener('change', (e) => setConfig({ shell: e.target.value }));
@@ -2009,6 +2043,7 @@ async function init() {
   hydrateIcons();
   applyTheme();
   bindSettings();
+  watchScale();
   bindResizer();
 
   $('#btn-new-shell').addEventListener('click', () => openTab({ cwd: hereDir() || state.appInfo.home, kind: 'shell' }));
