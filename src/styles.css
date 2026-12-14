@@ -501,6 +501,24 @@ body.no-tabs #panel { visibility: hidden; }
   line-height: 18px;
   font-variant-numeric: tabular-nums;
 }
+/* pull request of the branch: colored by its state, like on GitHub; opens it on click */
+#pr-chip {
+  --pc: #3fb950;
+  flex: none;
+  padding: 0 9px 0 8px;
+  border: 1px solid color-mix(in srgb, var(--pc) 40%, transparent);
+  background: color-mix(in srgb, var(--pc) 12%, transparent);
+  color: var(--pc);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+#pr-chip.pr-draft { --pc: var(--muted); }
+#pr-chip.pr-merged { --pc: #a371f7; }
+#pr-chip.pr-closed { --pc: #f85149; }
+#pr-chip:hover { border-color: var(--pc); background: color-mix(in srgb, var(--pc) 20%, transparent); }
+#pr-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
 /* diff chip: quiet frame, the numbers carry the color */
 #git-diff {
   flex: none;

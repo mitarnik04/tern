@@ -78,6 +78,11 @@
             <span id="git-branch"></span>
             <span class="chip-count" id="git-sync"></span>
           </div>
+          <!-- the branch's pull request on GitHub or Azure DevOps; a click opens it -->
+          <button id="pr-chip" class="chip-f hidden">
+            <span data-icon="pull-request"></span>
+            <span id="pr-num"></span>
+          </button>
           <!-- uncommitted changes, like Warp's diff chip: files, added and deleted lines -->
           <div id="git-diff" class="chip-f hidden">
             <span data-icon="file-diff"></span>

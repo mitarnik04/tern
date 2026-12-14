@@ -30,6 +30,8 @@ window.I18N = {
     'git.diff': '{n} geänderte Datei(en) · {a} Zeilen hinzugefügt · {d} entfernt (noch nicht committet)',
     'git.ahead': ' · {n} Commit(s) voraus',
     'git.behind': ' · {n} Commit(s) zurück',
+    'pr.title': 'Pull Request #{n} ({state}): {title}\n{host} · klicken zum Öffnen',
+    'pr.open': 'offen', 'pr.draft': 'Entwurf', 'pr.merged': 'gemergt', 'pr.closed': 'geschlossen',
 
     // welcome
     'welcome.title': 'Wo machen wir weiter?',
@@ -208,6 +210,8 @@ window.I18N = {
     'git.diff': '{n} changed file(s) · {a} lines added · {d} removed (not committed yet)',
     'git.ahead': ' · {n} commit(s) ahead',
     'git.behind': ' · {n} commit(s) behind',
+    'pr.title': 'Pull request #{n} ({state}): {title}\n{host} · click to open',
+    'pr.open': 'open', 'pr.draft': 'draft', 'pr.merged': 'merged', 'pr.closed': 'closed',
 
     'welcome.title': 'Where do we pick up?',
     'welcome.lead': 'Click a project to start {agent} right in its folder.',

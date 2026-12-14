@@ -644,6 +644,7 @@ async function refreshGit(tab) {
   try {
     const info = await api.gitInfo(tab.cwd);
     const changed = JSON.stringify(info) !== JSON.stringify(tab.git);
+    if (info?.branch !== tab.git?.branch || info?.root !== tab.git?.root || Date.now() - (tab.prAt || 0) > 60000) refreshPr(tab, info);
     tab.git = info;
     if (changed) {
       renderTabs();
@@ -652,6 +653,15 @@ async function refreshGit(tab) {
   } finally {
     tab.gitPending = false;
   }
+}
+
+async function refreshPr(tab, info) {
+  tab.prAt = Date.now();
+  if (!info?.branch) { tab.pr = null; return; }
+  const pr = await api.prInfo(tab.cwd);
+  if (JSON.stringify(pr) === JSON.stringify(tab.pr)) return;
+  tab.pr = pr;
+  if (tab.id === state.activeId) updateTopbar();
 }
 
 setInterval(() => {
@@ -1463,6 +1473,14 @@ function updateTopbar() {
   $('#location').classList.toggle('hidden', !hasTab);
   document.querySelectorAll('.top-actions .icon-btn').forEach((b) => { b.disabled = !hasTab; b.style.opacity = hasTab ? '' : '0.35'; });
   $('#repo-tools').classList.toggle('hidden', !tab?.git?.branch);
+  const pr = tab?.git?.branch ? tab.pr : null;
+  $('#pr-chip').classList.toggle('hidden', !pr);
+  if (pr) {
+    const st = pr.state === 'open' && pr.draft ? 'draft' : pr.state;
+    $('#pr-chip').className = `chip-f pr-${st}`;
+    $('#pr-num').textContent = `#${pr.number}`;
+    $('#pr-chip').title = t('pr.title', { n: pr.number, state: t('pr.' + st), title: pr.title, host: pr.host });
+  }
   if (!tab) { $('#git-pill').classList.add('hidden'); $('#git-diff').classList.add('hidden'); return; }
 
   $('#loc-kind').innerHTML = icon(kindIcon(tab.kind));
@@ -1970,6 +1988,7 @@ async function init() {
   $('#btn-here-editor').addEventListener('click', () => hereDir() && api.openEditor(hereDir()));
   $('#btn-here-explorer').addEventListener('click', () => hereDir() && api.openExplorer(hereDir()));
   $('#location').addEventListener('click', () => hereDir() && api.openExplorer(hereDir()));
+  $('#pr-chip').addEventListener('click', () => { const pr = activeTab()?.pr; if (pr) api.openExternal(pr.url); });
   $('#btn-git-view').addEventListener('click', () => hereDir() && openRepoView('git', hereDir()));
   $('#btn-wt-view').addEventListener('click', () => hereDir() && openRepoView('worktrees', hereDir()));
 

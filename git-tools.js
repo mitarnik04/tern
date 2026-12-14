@@ -277,7 +277,119 @@ async function diff(dir, { path: file, staged, status: st }) {
   return git(root, ['diff', full, '--no-ext-diff', ...(staged ? ['--cached'] : []), '--', file]);
 }
 
+// ---------------------------------------------------------------- pull request of the branch
+
+// The hosting service behind a remote URL: GitHub (github.com) or Azure DevOps (dev.azure.com and the
+// older <org>.visualstudio.com), over HTTPS or SSH.
+function parseRemote(url) {
+  const dec = (x) => { try { return decodeURIComponent(x); } catch { return x; } }; // 'Web%20Shop' in the URL
+  let m = url.match(/^(?:https?:\/\/(?:[^@/]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([^/]+)\/(.+?)(?:\.git)?\/?$/i);
+  if (m) return { kind: 'github', owner: m[1], repo: m[2] };
+  m = url.match(/^https?:\/\/(?:[^@/]+@)?dev\.azure\.com\/([^/]+)\/([^/]+)\/_git\/([^/?#]+?)\/?$/i)
+    || url.match(/^(?:ssh:\/\/)?git@ssh\.dev\.azure\.com:?\/?v3\/([^/]+)\/([^/]+)\/([^/]+?)\/?$/i);
+  if (m) return { kind: 'azure', base: `https://dev.azure.com/${m[1]}`, org: m[1], project: dec(m[2]), repo: dec(m[3]), credPath: `${m[1]}/${m[2]}/_git/${m[3]}` };
+  m = url.match(/^https?:\/\/(?:[^@/]+@)?([^./]+)\.visualstudio\.com\/(?:DefaultCollection\/)?([^/]+)\/_git\/([^/?#]+?)\/?$/i)
+    || url.match(/^(?:ssh:\/\/)?[^@]+@vs-ssh\.visualstudio\.com:?\/?v3\/([^/]+)\/([^/]+)\/([^/]+?)\/?$/i);
+  if (m) return { kind: 'azure', base: `https://${m[1]}.visualstudio.com`, org: m[1], project: dec(m[2]), repo: dec(m[3]), credPath: `${m[2]}/_git/${m[3]}`, host: `${m[1]}.visualstudio.com` };
+  return null;
+}
+
+// The credentials git itself uses for this host, from its credential helper (Git Credential Manager).
+// Never interactive: without stored credentials nothing pops up, the request simply goes without.
+async function credentialsFor(host, credPath) {
+  const input = `protocol=https\nhost=${host}\n${credPath ? `path=${credPath}\n` : ''}\n`;
+  const r = await new Promise((resolve) => {
+    const child = execFile('git', ['-c', 'credential.interactive=false', 'credential', 'fill'], {
+      timeout: 10000, windowsHide: true,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GIT_ASKPASS: '', SSH_ASKPASS: '' },
+    }, (err, stdout) => resolve(err ? '' : stdout));
+    child.stdin.end(input);
+  });
+  const get = (k) => r.match(new RegExp(`^${k}=(.*)$`, 'm'))?.[1];
+  return get('password') ? { user: get('username') || '', password: get('password') } : null;
+}
+
+const httpFetch = (...a) => (require('electron').net?.fetch || fetch)(...a); // Chromium's stack: system proxy
+
+async function getJson(url, headers) {
+  try {
+    const res = await httpFetch(url, { headers, signal: AbortSignal.timeout(10000) });
+    return res.ok ? { ok: true, data: await res.json() } : { ok: false, status: res.status };
+  } catch { return { ok: false, status: 0 }; }
+}
+
+async function githubPr(r, branch) {
+  const cred = await credentialsFor('github.com');
+  const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'Tern' };
+  const url = `https://api.github.com/repos/${r.owner}/${r.repo}/pulls?head=${encodeURIComponent(`${r.owner}:${branch}`)}&state=all&per_page=10`;
+  let res = cred ? await getJson(url, { ...headers, Authorization: `Bearer ${cred.password}` }) : { ok: false };
+  if (!res.ok) res = await getJson(url, headers); // public repositories need no sign-in
+  if (!res.ok) return null;
+  const pr = pickPr(res.data.map((p) => ({
+    number: p.number, title: p.title, url: p.html_url, draft: !!p.draft, created: Date.parse(p.created_at),
+    state: p.merged_at ? 'merged' : p.state === 'open' ? 'open' : 'closed',
+  })));
+  return pr && { ...pr, host: 'GitHub' };
+}
+
+async function azurePr(r, branch) {
+  const cred = await credentialsFor(r.host || 'dev.azure.com', r.credPath);
+  const headers = { Accept: 'application/json' };
+  if (cred) {
+    // Git Credential Manager keeps a Microsoft Entra token (a JWT) or a personal access token
+    headers.Authorization = /^eyJ/.test(cred.password) ? `Bearer ${cred.password}`
+      : `Basic ${Buffer.from(`${cred.user}:${cred.password}`).toString('base64')}`;
+  }
+  const url = `${r.base}/${encodeURIComponent(r.project)}/_apis/git/repositories/${encodeURIComponent(r.repo)}/pullrequests`
+    + `?searchCriteria.sourceRefName=${encodeURIComponent(`refs/heads/${branch}`)}&searchCriteria.status=all&$top=10&api-version=7.1`;
+  const res = await getJson(url, headers);
+  if (!res.ok || !Array.isArray(res.data?.value)) return null;
+  const web = `${r.base}/${encodeURIComponent(r.project)}/_git/${encodeURIComponent(r.repo)}/pullrequest/`;
+  const pr = pickPr(res.data.value.map((p) => ({
+    number: p.pullRequestId, title: p.title, url: web + p.pullRequestId, draft: !!p.isDraft, created: Date.parse(p.creationDate),
+    state: p.status === 'completed' ? 'merged' : p.status === 'active' ? 'open' : 'closed',
+  })));
+  return pr && { ...pr, host: 'Azure DevOps' };
+}
+
+// an open pull request wins; otherwise the newest one (merged or closed)
+function pickPr(list) {
+  const sorted = list.sort((a, b) => b.created - a.created);
+  return sorted.find((p) => p.state === 'open') || sorted[0] || null;
+}
+
+// Cached per remote and branch: the footer asks every few seconds, the service is asked once a minute.
+const prCache = new Map();
+const PR_TTL = 60000;
+
+async function prInfo(dir) {
+  // the branch's remote branch if it tracks one (its name may differ), else the same name on origin
+  const [head, up] = await Promise.all([
+    git(dir, ['symbolic-ref', '--short', '-q', 'HEAD']),
+    git(dir, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}']),
+  ]);
+  if (!head.ok) return null; // detached
+  const branch = head.out.trim();
+  let remote = 'origin';
+  let remoteBranch = branch;
+  if (up.ok && up.out.includes('/')) {
+    const remotes = (await git(dir, ['remote'])).out.split('\n').filter(Boolean);
+    const name = remotes.sort((a, b) => b.length - a.length).find((x) => up.out.trim().startsWith(`${x}/`));
+    if (name) { remote = name; remoteBranch = up.out.trim().slice(name.length + 1); }
+  }
+  const url = await git(dir, ['remote', 'get-url', remote]);
+  const r = url.ok && parseRemote(url.out.trim());
+  if (!r) return null;
+  const key = `${url.out.trim()}|${remoteBranch}`;
+  const hit = prCache.get(key);
+  if (hit && Date.now() - hit.at < PR_TTL) return hit.value;
+  const value = await (r.kind === 'github' ? githubPr(r, remoteBranch) : azurePr(r, remoteBranch)).catch(() => null);
+  prCache.set(key, { at: Date.now(), value });
+  return value;
+}
+
 function register(ipcMain) {
+  ipcMain.handle('gitx:pr', (_e, dir) => prInfo(dir));
   ipcMain.handle('gitx:status', (_e, dir) => status(dir));
   ipcMain.handle('gitx:branches', (_e, dir) => branches(dir));
   ipcMain.handle('gitx:worktrees', (_e, dir) => worktrees(dir));
@@ -286,4 +398,4 @@ function register(ipcMain) {
   ipcMain.on('gitx:reveal', (_e, file) => require('electron').shell.showItemInFolder(file));
 }
 
-module.exports = { register };
+module.exports = { register, parseRemote, prInfo };

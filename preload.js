@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('api', {
   appInfo: () => ipcRenderer.invoke('app:info'),
   scanProjects: () => ipcRenderer.invoke('projects:scan'),
   gitInfo: (dir) => ipcRenderer.invoke('git:info', dir),
+  prInfo: (dir) => ipcRenderer.invoke('gitx:pr', dir),
   pickFolders: () => ipcRenderer.invoke('dialog:pickFolders'),
   pickImage: () => ipcRenderer.invoke('dialog:pickImage'),
 
