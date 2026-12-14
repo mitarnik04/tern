@@ -479,7 +479,8 @@ body.no-tabs #panel { visibility: hidden; }
   white-space: nowrap;
 }
 .chip-f [data-icon] { display: flex; }
-.chip-f .icon { width: 13px; height: 13px; flex: none; }
+/* digits and capitals of Hack and Inter sit 0.6px above the middle of their line; the icon follows them */
+.chip-f .icon { width: 13px; height: 13px; flex: none; transform: translateY(-0.6px); }
 
 /* branch: carries the accent, like the active session row */
 #git-pill {
@@ -1432,3 +1433,33 @@ body.paused #bg-layer *, body.paused #bg-layer { animation-play-state: paused !i
 .gv-field input:focus, .gv-field select:focus { border-color: var(--accent); }
 /* only "Stash All" left in the menu: the arrow half goes quiet with the button */
 .gv-commit:disabled + .gv-commit-more:not(:disabled) { background: var(--faint); color: var(--fg); }
+
+/* start screen (index.html, splash.js): the theme is not loaded yet, so fixed colors over the window's
+   material. Logo and text fade in only after 0.4 s, so a normal start shows nothing; after an update
+   they show at once with the reason for the wait. */
+#splash {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 32px;
+  pointer-events: none;
+  color: #e6edf3;
+  font: 14px/1.4 Inter, 'Segoe UI', system-ui, sans-serif;
+  text-align: center;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.45);
+  animation: splash-in 0.3s ease 0.4s both;
+  transition: opacity 0.18s ease;
+}
+#splash.first { animation-delay: 0s; }
+#splash.gone { opacity: 0; }
+.splash-mark { width: 52px; height: 52px; fill: currentColor; margin-bottom: 4px; animation: splash-glide 2.4s ease-in-out infinite; }
+#splash-hint { max-width: 400px; font-size: 12.5px; line-height: 1.55; color: #aab6c2; }
+#splash-hint:empty { display: none; }
+@keyframes splash-in { from { opacity: 0; } }
+@keyframes splash-glide { 50% { transform: translateY(-4px); } }
+@media (prefers-reduced-motion: reduce) { .splash-mark { animation: none; } }

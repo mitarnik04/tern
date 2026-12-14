@@ -40,8 +40,9 @@ Open **Settings → Agents** and turn on Claude Code, OpenCode or both.
 Tern shows in the sidebar when a session is working (spinner), done, or needs your attention (yellow dot),
 and can raise a Windows notification.
 
-- **Claude Code:** in `/config`, set *Notifications* to `iterm2_with_bell`. Pick *Theme: Dark mode (ANSI colors
-  only)* to have Claude use the colors of your Tern theme.
+- **Claude Code:** works without setup. Tern passes the Claude sessions it starts a few hooks for the status
+  (`claude --settings`); your Claude settings stay untouched. Pick *Theme: Dark mode (ANSI colors only)* in
+  `/config` to have Claude use the colors of your Tern theme.
 - **OpenCode:** works without setup. Tern passes OpenCode a small plugin for the status and an extra theme
   called `tern`, generated from your Tern theme and selected automatically. A theme picked with `/themes` lasts
   for that session. To use your own theme (or theme file) every time, turn off *OpenCode uses the Tern theme* in

@@ -2,7 +2,7 @@
 // Git for Tern's Git and Worktrees sessions: status, staging, commits, branches, sync, stashes and
 // worktrees. Every operation is a plain git command in the repository; nothing is cached here.
 
-const { execFile } = require('child_process');
+const { execFileOff } = require('./exec-off');
 const fs = require('fs');
 const path = require('path');
 
@@ -11,13 +11,12 @@ const path = require('path');
 // shows its own window).
 function git(cwd, args, { input, timeout = 120000 } = {}) {
   return new Promise((resolve) => {
-    const child = execFile('git', ['-c', 'core.quotepath=off', '-c', 'color.ui=false', ...args], {
+    execFileOff('git', ['-c', 'core.quotepath=off', '-c', 'color.ui=false', ...args], {
       cwd, timeout, windowsHide: true, maxBuffer: 64 * 1024 * 1024,
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
     }, (err, stdout, stderr) => {
       resolve({ ok: !err, out: stdout || '', err: (stderr || (err && err.message) || '').trim() });
-    });
-    if (input !== undefined) { child.stdin.end(input); }
+    }, input);
   });
 }
 
@@ -299,11 +298,10 @@ function parseRemote(url) {
 async function credentialsFor(host, credPath) {
   const input = `protocol=https\nhost=${host}\n${credPath ? `path=${credPath}\n` : ''}\n`;
   const r = await new Promise((resolve) => {
-    const child = execFile('git', ['-c', 'credential.interactive=false', 'credential', 'fill'], {
+    execFileOff('git', ['-c', 'credential.interactive=false', 'credential', 'fill'], {
       timeout: 10000, windowsHide: true,
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GIT_ASKPASS: '', SSH_ASKPASS: '' },
-    }, (err, stdout) => resolve(err ? '' : stdout));
-    child.stdin.end(input);
+    }, (err, stdout) => resolve(err ? '' : stdout), input);
   });
   const get = (k) => r.match(new RegExp(`^${k}=(.*)$`, 'm'))?.[1];
   return get('password') ? { user: get('username') || '', password: get('password') } : null;

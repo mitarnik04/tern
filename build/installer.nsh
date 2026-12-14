@@ -68,6 +68,9 @@
 ; The language picked in the installer becomes the app's language on its first start
 ; (main.js reads it only when there are no settings yet).
 !macro customInstall
+  ; electron-builder's installer has just stored a copy of itself (~115 MB) as the base for differential
+  ; updates; Tern always downloads updates whole (main.js), so the copy is removed right away.
+  Delete "$LOCALAPPDATA\tern-updater\installer.exe"
   WriteRegStr HKCU "Software\Tern" "InstallerLanguage" "$LANGUAGE"
   ${If} $LANGUAGE == 1031
     WriteRegStr HKCU "Software\Tern" "Language" "de"
@@ -105,6 +108,7 @@
       RMDir /r "$APPDATA\Tern\Crashpad"
       Delete "$APPDATA\Tern\opencode-tui.json"
       Delete "$APPDATA\Tern\opencode-plugin.js"
+      Delete "$APPDATA\Tern\claude-status.json"
       Goto ternUninstallDone
     ternWipeAll:
       RMDir /r "$APPDATA\Tern"

@@ -251,7 +251,14 @@ async function openTab({ cwd, kind = 'shell', agentArgs = '' }) {
     if (tab.ptyId) api.writePty(tab.ptyId, data);
   });
   term.onResize(({ cols, rows }) => { if (tab.ptyId) api.resizePty(tab.ptyId, cols, rows); });
-  term.onTitleChange((title) => { tab.title = cleanTitle(title); renderTabs(); });
+  // Claude changes its title every second (the spinner glyph); the list is redrawn only when the
+  // shown name or the status changes.
+  term.onTitleChange((title) => {
+    const before = `${tabTitle(tab)}|${tab.busy}|${tab.done}`;
+    tab.title = cleanTitle(title);
+    claudeTitleStatus(tab, title);
+    if (`${tabTitle(tab)}|${tab.busy}|${tab.done}` !== before) renderTabs();
+  });
   term.onBell(() => flagAttention(tab, note(tab, 'note.waiting')));
   term.parser.registerOscHandler(9, (data) => handleOsc9(tab, data));
   term.parser.registerOscHandler(7, (data) => { handleOsc7(tab, data); return true; });
@@ -264,6 +271,15 @@ async function openTab({ cwd, kind = 'shell', agentArgs = '' }) {
     return true;
   });
   term.parser.registerOscHandler(99, (data) => { handleOsc99(tab, data); return true; });
+  // OSC 52 (set clipboard): Claude Code and OpenCode handle the mouse themselves, select text on their own
+  // and copy it this way. Only writing is allowed; a request to read the clipboard ('?') gets no answer.
+  term.parser.registerOscHandler(52, (data) => {
+    const b64 = data.slice(data.indexOf(';') + 1);
+    if (b64 && b64 !== '?') {
+      try { api.writeClipboard(new TextDecoder().decode(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)))); } catch { /* not base64 */ }
+    }
+    return true;
+  });
   // full-screen apps (alternate screen: OpenCode, vim, …) fill the panel edge to edge like in Warp;
   // line-based ones like Claude keep the breathing room around the text
   term.buffer.onBufferChange((buf) => { wrap.classList.toggle('fullscreen', buf.type === 'alternate'); scheduleFit(tab); });
@@ -361,6 +377,15 @@ function restartTab(tab) {
   tab.exited = false;
   tab.term.write('\r\n');
   spawnPty(tab);
+}
+
+// Claude Code puts its state in front of the title: ◐ ◑ … while it works, ✳ while it waits. That also
+// catches an interrupt (Esc), for which Claude runs no hook; "done" and its notice come from the Stop hook.
+function claudeTitleStatus(tab, title) {
+  if (tab.kind !== 'claude') return;
+  const glyph = [...title.trim()][0];
+  if (glyph === '✳') tab.busy = false;
+  else if (/^[◐◓◑◒]$/.test(glyph || '')) { tab.busy = true; tab.done = false; }
 }
 
 function cleanTitle(title) {
@@ -1998,4 +2023,12 @@ async function init() {
   await rescan();
 }
 
-init();
+// the start screen fades out once the interface stands (also if init failed, so the error shows)
+function hideSplash() {
+  const s = document.getElementById('splash');
+  if (!s) return;
+  s.classList.add('gone');
+  setTimeout(() => s.remove(), 200);
+}
+
+init().finally(hideSplash);

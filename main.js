@@ -5,7 +5,8 @@ const path = require('path');
 const fs = require('fs');
 const fsp = fs.promises;
 const os = require('os');
-const { execFile, spawn } = require('child_process');
+const { spawn } = require('child_process');
+const { execFileOff } = require('./exec-off'); // process starts off the main thread
 const pty = require('node-pty');
 
 // ---------------------------------------------------------------- config
@@ -96,6 +97,8 @@ if (!config.fontSizeV2) {
 // First start of a new version: remove what the old one left behind, so no stale files pile up.
 // The installer already replaced the program files; here go the downloaded installer and caches
 // built for the old version (Chromium rebuilds them). Runs before Chromium opens the caches.
+// For the start screen: the first start of a new version is slow while the virus scanner checks the new files.
+const firstStart = app.isPackaged && config.lastVersion !== app.getVersion() ? (config.lastVersion ? 'update' : 'install') : null;
 if (app.isPackaged && config.lastVersion !== app.getVersion()) {
   const userData = app.getPath('userData');
   const stale = [path.join(process.env.LOCALAPPDATA || '', 'tern-updater'),
@@ -152,7 +155,9 @@ function createWindow() {
   win.webContents.on('console-message', (e) => {
     if (e.level === 'warning' || e.level === 'error') console.log(`[renderer:${e.level}] ${e.message}`);
   });
-  win.loadFile(path.join(__dirname, 'src', 'index.html'));
+  win.loadFile(path.join(__dirname, 'src', 'index.html'), {
+    query: { lang: config.language === 'en' ? 'en' : 'de', ...(firstStart && { first: firstStart, v: app.getVersion() }) },
+  });
 
   const rememberBounds = () => {
     if (!win || win.isDestroyed()) return;
@@ -182,6 +187,9 @@ function setupUpdates() {
   const { autoUpdater } = require('electron-updater');
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = false;
+  // Updates are downloaded whole: a differential download needs the old installer kept on disk (~115 MB),
+  // which the installer deletes (build/installer.nsh).
+  autoUpdater.disableDifferentialDownload = true;
   autoUpdater.on('update-downloaded', (info) => win?.webContents.send('update:ready', info.version));
   autoUpdater.on('error', () => { /* offline or no release yet: the next check tries again */ });
   const check = () => autoUpdater.checkForUpdates().catch(() => {});
@@ -266,6 +274,30 @@ function writeOpencodeTheme(t) {
 // Tern's status plugin for OpenCode (shell/opencode-plugin.js) reports done / needs permission;
 // OpenCode can't read it from inside the app archive, so it is copied next to the config.
 const OPENCODE_PLUGIN = path.join(app.getPath('userData'), 'opencode-plugin.js');
+// The same for Claude Code: hooks, handed to the Claude sessions Tern starts (claude --settings), that
+// report working / done / needs permission as OSC 777 in the same format. Claude passes a hook's
+// "terminalSequence" output to the terminal. Nothing is installed into Claude's own settings.
+const CLAUDE_HOOKS = path.join(app.getPath('userData'), 'claude-status.json');
+function claudeStatusArgs() {
+  const hook = (event, matcher) => {
+    const seq = `\x1b]777;notify;tern;${JSON.stringify({ v: 1, agent: 'claude', event })}\x07`;
+    // echo with single quotes prints the JSON unchanged in Git Bash and in PowerShell
+    return { ...(matcher && { matcher }), hooks: [{ type: 'command', command: `echo '${JSON.stringify({ terminalSequence: seq })}'` }] };
+  };
+  const hooks = {
+    UserPromptSubmit: [hook('prompt_submit')],
+    Stop: [hook('stop')],
+    StopFailure: [hook('stop_failure')],
+    PermissionRequest: [hook('permission_request')],
+    Notification: [hook('idle_prompt', 'idle_prompt')],
+  };
+  try {
+    const json = JSON.stringify({ hooks });
+    if (!fs.existsSync(CLAUDE_HOOKS) || fs.readFileSync(CLAUDE_HOOKS, 'utf8') !== json) fs.writeFileSync(CLAUDE_HOOKS, json);
+  } catch { return ''; } // read-only profile: Claude runs without them
+  return `--settings "${CLAUDE_HOOKS}"`;
+}
+
 function agentEnv(kind, theme) {
   if (kind !== 'opencode') return {};
   fs.mkdirSync(path.dirname(OPENCODE_PLUGIN), { recursive: true });
@@ -357,7 +389,8 @@ function buildShell({ kind, agentArgs }) {
 // passed, because the renderer has drawn the prompt there in the meantime.
 ipcMain.handle('pty:create', (event, { cwd, kind, agentArgs, cols, rows, theme, shellAfterAgent, cursor }) => {
   const dir = cwd && fs.existsSync(cwd) ? cwd : os.homedir();
-  const { file, args, env, direct } = buildShell({ kind: shellAfterAgent ? 'shell' : kind, agentArgs });
+  const withHooks = kind === 'claude' && !shellAfterAgent ? [claudeStatusArgs(), agentArgs].filter(Boolean).join(' ') : agentArgs;
+  const { file, args, env, direct } = buildShell({ kind: shellAfterAgent ? 'shell' : kind, agentArgs: withHooks });
   const proc = pty.spawn(file, args, {
     name: 'xterm-256color',
     cols: cols || 120,
@@ -440,7 +473,7 @@ function cleanRecent() {
 
 function run(cmd, args, cwd, timeout = 4000) {
   return new Promise((resolve) => {
-    execFile(cmd, args, { cwd, timeout, windowsHide: true }, (err, stdout) => resolve(err ? null : stdout));
+    execFileOff(cmd, args, { cwd, timeout, windowsHide: true }, (err, stdout) => resolve(err ? null : stdout));
   });
 }
 
@@ -627,7 +660,7 @@ ipcMain.handle('clipboard:read', () => ({
   text: clipboard.readText(),
   hasImage: !clipboard.readImage().isEmpty(),
 }));
-ipcMain.on('clipboard:write', (_e, text) => clipboard.writeText(text));
+ipcMain.on('clipboard:write', (_e, text) => { if (typeof text === 'string') clipboard.writeText(text); });
 
 ipcMain.on('open:explorer', (_e, dir) => shell.openPath(dir));
 
