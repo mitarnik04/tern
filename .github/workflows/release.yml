@@ -19,6 +19,18 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # electron-builder uploads several files at once, and each upload creates the release if there
+      # is none yet: that gave two releases for one tag (v1.0.0, v1.1.0), the installer in one, the
+      # blockmap in the other. Every upload finds a draft made beforehand; it is published once all
+      # files are in.
+      - name: Create the release as a draft
+        run: gh release create "$env:GITHUB_REF_NAME" --verify-tag --draft --title "$($env:GITHUB_REF_NAME.TrimStart('v'))" --notes ""
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - run: npx electron-builder --win --x64 --publish always
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish the release
+        run: gh release edit "$env:GITHUB_REF_NAME" --draft=false --latest
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
