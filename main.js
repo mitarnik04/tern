@@ -191,8 +191,9 @@ function createWindow() {
 
   const rememberBounds = () => {
     if (!win || win.isDestroyed()) return;
-    const maximized = win.isMaximized();
-    config.window = maximized ? { ...config.window, maximized } : { ...win.getBounds(), maximized };
+    // The restore bounds, also while maximized: Windows moves them along when a maximized window changes
+    // monitors (Win+Shift+Arrow), so Tern opens again on the monitor it was last on, not where it was restored.
+    config.window = { ...win.getNormalBounds(), maximized: win.isMaximized() };
     saveConfig();
   };
   win.on('resize', rememberBounds);
