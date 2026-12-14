@@ -46,6 +46,7 @@
     },
     "files": [
       "main.js",
+      "git-tools.js",
       "preload.js",
       "src/**",
       "shell/**",

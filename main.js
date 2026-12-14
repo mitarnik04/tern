@@ -384,8 +384,8 @@ ipcMain.handle('pty:create', (event, { cwd, kind, agentArgs, cols, rows, theme, 
     ptys.delete(id);
     if (!sender.isDestroyed()) sender.send('pty:exit', id, exitCode);
   });
-  if (Object.prototype.hasOwnProperty.call(AGENTS, kind) && !shellAfterAgent) touchRecent(dir);
-  return { id, cwd: dir, direct: !!direct };
+  const recent = Object.prototype.hasOwnProperty.call(AGENTS, kind) && !shellAfterAgent ? touchRecent(dir) : null;
+  return { id, cwd: dir, direct: !!direct, recent };
 });
 ipcMain.handle('shell:prompt', (_e, cwd) => (config.shell === 'cmd' ? null : shellPrompt(cwd && fs.existsSync(cwd) ? cwd : os.homedir())));
 
@@ -398,12 +398,42 @@ ipcMain.on('pty:kill', (_e, id) => {
   if (p) { try { p.kill(); } catch { /* already gone */ } ptys.delete(id); }
 });
 
+// A linked worktree is temporary: its ".git" is a file pointing into <main repo>\.git\worktrees\<name>.
+// Recent folders keep the main repository instead, which outlives it.
+function mainRepoOf(dir) {
+  for (let d = dir; d; ) {
+    try {
+      const m = fs.readFileSync(path.join(d, '.git'), 'utf8').match(/^gitdir:\s*(.+?)[\\/]\.git[\\/]worktrees[\\/][^\\/]+\s*$/m);
+      return m ? path.normalize(m[1]) : dir;
+    } catch (e) {
+      if (e.code === 'EISDIR') return dir; // a normal repository
+    }
+    const parent = path.dirname(d);
+    if (parent === d) break;
+    d = parent;
+  }
+  return dir;
+}
+
 function touchRecent(dir) {
-  config.recent = { ...config.recent, [dir]: Date.now() };
+  const key = mainRepoOf(dir);
+  config.recent = { ...config.recent, [key]: Date.now() };
   // keep the 30 most recent
   const entries = Object.entries(config.recent).sort((a, b) => b[1] - a[1]).slice(0, 30);
   config.recent = Object.fromEntries(entries);
   saveConfig();
+  return key;
+}
+
+// Recent folders that no longer exist are dropped; worktrees recorded before become their main repository.
+function cleanRecent() {
+  const out = {};
+  for (const [dir, at] of Object.entries(config.recent || {})) {
+    if (!fs.existsSync(dir)) continue;
+    const key = mainRepoOf(dir);
+    if (fs.existsSync(key)) out[key] = Math.max(out[key] || 0, at);
+  }
+  config.recent = out;
 }
 
 // ---------------------------------------------------------------- git
@@ -439,6 +469,9 @@ async function countLines(info, dir, untracked) {
     } catch { /* gone in the meantime */ }
   }
 }
+
+// Git and Worktrees sessions (git-tools.js)
+require('./git-tools').register(ipcMain);
 
 ipcMain.handle('git:info', async (_e, dir) => {
   if (!dir || !fs.existsSync(dir)) return null;
@@ -556,7 +589,7 @@ ipcMain.handle('projects:scan', async () => ({ roots: await Promise.all(config.r
 
 // ---------------------------------------------------------------- misc IPC
 
-ipcMain.handle('config:get', () => config);
+ipcMain.handle('config:get', () => { cleanRecent(); return config; });
 ipcMain.handle('config:set', (_e, patch) => {
   config = { ...config, ...patch };
   saveConfig();

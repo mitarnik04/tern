@@ -41,5 +41,6 @@ function defaultAgent() {
   return on.includes(state.config.defaultAgent) ? state.config.defaultAgent : on[0];
 }
 
-const kindIcon = (kind) => (isAgent(kind) ? AGENTS[kind].icon : 'terminal');
+const VIEW_ICONS = { git: 'branch', worktrees: 'worktree' }; // Git and Worktrees sessions (git.js)
+const kindIcon = (kind) => (isAgent(kind) ? AGENTS[kind].icon : VIEW_ICONS[kind] || 'terminal');
 const agentName = (id = defaultAgent()) => AGENTS[id].name;

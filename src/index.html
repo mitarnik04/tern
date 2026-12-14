@@ -85,6 +85,11 @@
             <span class="diff-add" id="diff-add"></span>
             <span class="diff-del" id="diff-del"></span>
           </div>
+          <!-- the repository's Git and Worktrees sessions (src/git.js) -->
+          <div id="repo-tools" class="hidden">
+            <button id="btn-git-view" class="chip-f tool-chip" data-i18n-title="gv.open"><span data-icon="branch"></span><span data-i18n="gv.title"></span></button>
+            <button id="btn-wt-view" class="chip-f tool-chip" data-i18n-title="wv.open"><span data-icon="worktree"></span><span data-i18n="gv.wtTitle"></span></button>
+          </div>
           <button id="location" class="chip-f">
             <span data-icon="folder"></span>
             <span id="loc-path"></span>
@@ -258,6 +263,7 @@
   <script src="themes.js"></script>
   <script src="agents.js"></script>
   <script src="icons.js"></script>
+  <script src="git.js"></script>
   <script src="renderer.js"></script>
 </body>
 </html>

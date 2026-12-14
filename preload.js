@@ -6,6 +6,12 @@ contextBridge.exposeInMainWorld('api', {
   // terminals
   createPty: (opts) => ipcRenderer.invoke('pty:create', opts),
   shellPrompt: (cwd) => ipcRenderer.invoke('shell:prompt', cwd),
+  gitStatus: (dir) => ipcRenderer.invoke('gitx:status', dir),
+  gitBranches: (dir) => ipcRenderer.invoke('gitx:branches', dir),
+  gitWorktrees: (dir) => ipcRenderer.invoke('gitx:worktrees', dir),
+  gitOp: (dir, name, args) => ipcRenderer.invoke('gitx:op', dir, name, args),
+  gitDiff: (dir, args) => ipcRenderer.invoke('gitx:diff', dir, args),
+  showInFolder: (file) => ipcRenderer.send('gitx:reveal', file),
   writePty: (id, data) => ipcRenderer.send('pty:write', id, data),
   resizePty: (id, cols, rows) => ipcRenderer.send('pty:resize', id, cols, rows),
   killPty: (id) => ipcRenderer.send('pty:kill', id),

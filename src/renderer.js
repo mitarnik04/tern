@@ -77,7 +77,7 @@ function applyTheme() {
   root.setProperty('--sidebar-w', state.config.sidebarWidth + 'px');
   document.body.classList.toggle('sidebar-collapsed', !!state.config.sidebarCollapsed);
   api.setTitleBarSymbolColor(t.fg, t.dark);
-  for (const tab of state.tabs) tab.term.options.theme = xtermTheme(t);
+  for (const tab of state.tabs) if (tab.term) tab.term.options.theme = xtermTheme(t);
   applyBackground();
 }
 
@@ -209,6 +209,7 @@ function tabLabel(tab) {
 
 function tabTitle(tab) {
   if (tab.customName) return tab.customName;
+  if (tab.view) return `${t(tab.view === 'git' ? 'gv.title' : 'gv.wtTitle')} · ${basename(tab.cwd)}`;
   // Agents put their current task into the window title (Claude prefixes a status glyph);
   // until there is one the title is just the program name, so fall back to the folder.
   const task = (tab.title || '').replace(AGENTS[tab.kind]?.titlePrefix || /^/, '').replace(/^[^\p{L}\p{N}]+/u, '').trim();
@@ -276,6 +277,24 @@ async function openTab({ cwd, kind = 'shell', agentArgs = '' }) {
   return tab;
 }
 
+function openViewTab({ kind, cwd }) {
+  const id = ++tabSeq;
+  const wrap = document.createElement('div');
+  wrap.className = 'term-wrap view-wrap';
+  $('#terminals').append(wrap);
+  const tab = {
+    id, kind, view: kind, cwd, startCwd: cwd, term: null, wrap,
+    ptyId: null, title: '', customName: '', git: null,
+    busy: false, attention: false, activity: false, exited: false, lastNotify: 0, color: null,
+  };
+  state.tabs.push(tab);
+  state.layout.push({ type: 'tab', id });
+  mountView(tab);
+  activateTab(id);
+  refreshGit(tab);
+  return tab;
+}
+
 async function spawnPty(tab) {
   const res = await api.createPty({
     cwd: tab.cwd, kind: tab.kind, agentArgs: tab.agentArgs, cols: tab.term.cols, rows: tab.term.rows,
@@ -286,7 +305,7 @@ async function spawnPty(tab) {
   tab.direct = res.direct;
   tab.shellTookOver = false;
   ptyToTab.set(res.id, tab);
-  if (isAgent(tab.kind)) state.config.recent = { ...state.config.recent, [res.cwd]: Date.now() };
+  if (res.recent) state.config.recent = { ...state.config.recent, [res.recent]: Date.now() };
   renderTabs();
   renderProjects(); // running markers
   updateTopbar();
@@ -355,7 +374,7 @@ function scheduleFit(tab) {
   fitQueue.add(tab);
   requestAnimationFrame(() => {
     for (const t of fitQueue) {
-      if (t.wrap.classList.contains('active') && t.wrap.clientWidth > 0) {
+      if (t.fit && t.wrap.classList.contains('active') && t.wrap.clientWidth > 0) {
         try { t.fit.fit(); } catch { /* terminal disposed */ }
       }
     }
@@ -368,7 +387,7 @@ function scheduleFit(tab) {
 // Every WebGL context costs about 20 MB in the GPU process, so only the visible tab has one;
 // hidden tabs fall back to the DOM renderer, which draws nothing while they are hidden.
 function setWebgl(tab, on) {
-  if (!tab.term.element) return;
+  if (!tab.term?.element) return;
   if (on && !tab.webgl) {
     try {
       const webgl = new WebglAddon.WebglAddon();
@@ -399,7 +418,8 @@ function activateTab(id) {
       tab.attention = false;
       tab.activity = false;
       scheduleFit(tab);
-      setTimeout(() => tab.term.focus(), 0);
+      if (tab.view) tab.controller.refresh();
+      else setTimeout(() => tab.term.focus(), 0);
     }
   }
   renderTabs();
@@ -415,7 +435,7 @@ function closeTab(id) {
   if (idx < 0) return;
   const tab = state.tabs[idx];
   if (tab.ptyId) { api.killPty(tab.ptyId); ptyToTab.delete(tab.ptyId); }
-  tab.term.dispose();
+  tab.term?.dispose();
   tab.wrap.remove();
   state.tabs.splice(idx, 1);
   forgetTab(id);
@@ -600,6 +620,7 @@ api.onFocusTab((id) => activateTab(id));
 window.addEventListener('focus', () => {
   const tab = activeTab();
   if (tab && tab.attention) { tab.attention = false; renderTabs(); }
+  tab?.controller?.refresh(); // changes made outside Tern meanwhile
 });
 
 // ---------------------------------------------------------------- drag & drop: drop files -> paste their paths
@@ -633,7 +654,10 @@ async function refreshGit(tab) {
   }
 }
 
-setInterval(() => { const t = activeTab(); if (t && document.hasFocus()) refreshGit(t); }, 3000);
+setInterval(() => {
+  const t = activeTab();
+  if (t && document.hasFocus()) { refreshGit(t); t.controller?.poll(); }
+}, 3000);
 setInterval(() => state.tabs.forEach((t) => t.id !== state.activeId && refreshGit(t)), 20000);
 
 // ================================================================ keyboard
@@ -719,7 +743,7 @@ document.addEventListener('keydown', (e) => {
 function changeFontSize(delta) {
   const size = delta === 0 ? 16 : Math.min(28, Math.max(9, state.config.fontSize + delta));
   setConfig({ fontSize: size });
-  for (const tab of state.tabs) { tab.term.options.fontSize = size; scheduleFit(tab); }
+  for (const tab of state.tabs) if (tab.term) { tab.term.options.fontSize = size; scheduleFit(tab); }
 }
 
 function toggleSidebar() {
@@ -808,7 +832,7 @@ function tabRow(tab, index) {
     <li class="tab-item ${tab.kind} ${tab.exited ? 'exited' : ''} ${tab.id === state.activeId ? 'active' : ''} ${color ? 'tinted' : ''}"
       data-id="${tab.id}" draggable="true" ${color ? `style="--tc:${color}"` : ''}
       title="${esc(tab.cwd)}${index < 9 ? t('tab.hint', { n: index + 1 }) : ''}">
-      <span class="tab-avatar" title="${isAgent(tab.kind) ? t('tab.kind.agent', { agent: AGENTS[tab.kind].full }) : t('tab.kind.shell')}">${icon(kindIcon(tab.kind))}</span>
+      <span class="tab-avatar" title="${isAgent(tab.kind) ? t('tab.kind.agent', { agent: AGENTS[tab.kind].full }) : tab.view ? t('gv.kind.' + tab.view) : t('tab.kind.shell')}">${icon(kindIcon(tab.kind))}</span>
       <span class="tab-text">
         <div class="tab-name">${esc(tabTitle(tab))}</div>
         <div class="tab-sub">${sub}</div>
@@ -875,8 +899,8 @@ function startRename(nameEl, target) {
     }
     input.remove();
     renderTabs();
-    if (!isGroup) target.term.focus();
-    else activeTab()?.term.focus();
+    if (!isGroup) target.term?.focus();
+    else activeTab()?.term?.focus();
   };
   input.addEventListener('keydown', (ev) => {
     ev.stopPropagation();
@@ -1160,7 +1184,7 @@ function findPin(dir) {
 }
 
 function isRunning(dir) {
-  return state.tabs.some((t) => !t.exited && samePath(t.cwd, dir));
+  return state.tabs.some((t) => !t.exited && !t.view && samePath(t.cwd, dir));
 }
 
 function projectRow(p, { showRel = false } = {}) {
@@ -1386,7 +1410,7 @@ function closeLauncher() {
   $('#btn-launch').classList.remove('open');
   state.launcherScope = null;
   renderPins();
-  activeTab()?.term.focus();
+  activeTab()?.term?.focus();
 }
 
 const toggleLauncher = () => (launcherOpen() && !state.launcherScope ? closeLauncher() : openLauncher());
@@ -1438,6 +1462,7 @@ function updateTopbar() {
   const hasTab = !!tab;
   $('#location').classList.toggle('hidden', !hasTab);
   document.querySelectorAll('.top-actions .icon-btn').forEach((b) => { b.disabled = !hasTab; b.style.opacity = hasTab ? '' : '0.35'; });
+  $('#repo-tools').classList.toggle('hidden', !tab?.git?.branch);
   if (!tab) { $('#git-pill').classList.add('hidden'); $('#git-diff').classList.add('hidden'); return; }
 
   $('#loc-kind').innerHTML = icon(kindIcon(tab.kind));
@@ -1553,7 +1578,7 @@ function openPalette() {
 
 function closePalette() {
   $('#palette').classList.add('hidden');
-  activeTab()?.term.focus();
+  activeTab()?.term?.focus();
 }
 
 function renderPalette() {
@@ -1740,7 +1765,7 @@ function openSettings() {
 
 function closeSettings() {
   $('#settings').classList.add('hidden');
-  activeTab()?.term.focus();
+  activeTab()?.term?.focus();
 }
 
 // Switches the whole UI language at once; nothing needs a restart.
@@ -1803,7 +1828,7 @@ function bindSettings() {
   }
   $('#set-material').addEventListener('change', (e) => setConfig({ material: e.target.value }));
   const applyTermOption = (key, value) => {
-    for (const tab of state.tabs) { tab.term.options[key] = value; scheduleFit(tab); }
+    for (const tab of state.tabs) if (tab.term) { tab.term.options[key] = value; scheduleFit(tab); }
   };
   $('#set-font').addEventListener('change', (e) => {
     const fontFamily = e.target.value.trim() || 'Hack';
@@ -1945,6 +1970,8 @@ async function init() {
   $('#btn-here-editor').addEventListener('click', () => hereDir() && api.openEditor(hereDir()));
   $('#btn-here-explorer').addEventListener('click', () => hereDir() && api.openExplorer(hereDir()));
   $('#location').addEventListener('click', () => hereDir() && api.openExplorer(hereDir()));
+  $('#btn-git-view').addEventListener('click', () => hereDir() && openRepoView('git', hereDir()));
+  $('#btn-wt-view').addEventListener('click', () => hereDir() && openRepoView('worktrees', hereDir()));
 
   renderAgentUI();
   renderTabs();
