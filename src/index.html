@@ -246,7 +246,7 @@
         <div id="agent-settings"></div>
 
         <h3 data-i18n="set.sessions"></h3>
-        <label class="row"><span data-i18n="set.notify"></span><input type="checkbox" id="set-desktop-notify"></label>
+        <label class="row"><span data-i18n="set.notify"></span><select id="set-notifications"><option value="app" data-i18n="set.notify.app"></option><option value="windows" data-i18n="set.notify.windows"></option><option value="off" data-i18n="set.notify.off"></option></select></label>
         <label class="row"><span data-i18n="set.editor"></span><input type="text" id="set-editor" spellcheck="false"></label>
 
         <h3 data-i18n="set.pins"></h3>
@@ -269,6 +269,7 @@
   <script src="themes.js"></script>
   <script src="agents.js"></script>
   <script src="icons.js"></script>
+  <script src="tooltip.js"></script>
   <script src="git.js"></script>
   <script src="renderer.js"></script>
 </body>

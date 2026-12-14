@@ -36,6 +36,17 @@ const patches = {
       from: 'e.fillRect(i+a.x*l,s+a.y*h,a.w*l,a.h*h)',
       to: '{const x0=Math.round(a.x*l),y0=Math.round(a.y*h);e.fillRect(i+x0,s+y0,Math.round((a.x+a.w)*l)-x0,Math.round((a.y+a.h)*h)-y0)}',
     },
+    {
+      // Chromium smooths light text on dark backgrounds with extra contrast, so the glyphs come out
+      // noticeably heavier than in native terminals (Warp, Windows Terminal) with the same font and
+      // size. A gamma curve on each glyph's coverage, as it goes into the atlas, thins the anti-aliased
+      // edges. It is relative to the glyph's strongest pixel, so dimmed text (drawn at half opacity)
+      // keeps its brightness and fully covered pixels (block elements, box drawing) stay as they are.
+      // Runs once per glyph, when it first enters the atlas. 1.8 matched Warp side by side.
+      name: 'thinner glyph edges',
+      from: 'const F=this._tmpCtx.getImageData(0,0,this._tmpCanvas.width,this._tmpCanvas.height);let B;',
+      to: 'const F=this._tmpCtx.getImageData(0,0,this._tmpCanvas.width,this._tmpCanvas.height);{const gd=F.data;let gm=0;for(let gi=3;gi<gd.length;gi+=4)gd[gi]>gm&&(gm=gd[gi]);if(gm>0)for(let gi=3;gi<gd.length;gi+=4)gd[gi]&&(gd[gi]=Math.round(gm*Math.pow(gd[gi]/gm,1.8)))}let B;',
+    },
     NO_DASHED_LINKS,
     {
       // ...and their text color: the theme's blue (ANSI 4), set where decorations set theirs,

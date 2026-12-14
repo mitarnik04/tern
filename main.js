@@ -52,7 +52,7 @@ const DEFAULT_CONFIG = {
   shell: 'powershell',   // powershell | pwsh | cmd
   prettyPrompt: true,    // compact prompt with folder + git branch (PowerShell)
   language: 'en',        // en | de
-  desktopNotify: false,  // Windows notifications + taskbar flash; off = status only inside the app
+  notifications: 'app',  // app: cards inside Tern | windows: also Windows notifications + taskbar flash | off
   agents: ['claude'],    // coding agents that can be started: claude, opencode
   defaultAgent: 'claude', // the one a plain click starts
   claudeCommand: 'claude',
@@ -93,6 +93,11 @@ if (!config.fontV2) {
 if (!config.fontSizeV2) {
   if (config.fontSize === 14) config.fontSize = 16;
   config.fontSizeV2 = true;
+}
+// The on/off Windows notification setting became three states.
+if ('desktopNotify' in config) {
+  config.notifications = config.desktopNotify ? 'windows' : 'app';
+  delete config.desktopNotify;
 }
 // The agents picked in the installer (build/installer.nsh): applied once, also over existing settings,
 // since a reinstall asked again; then the file goes.
@@ -565,12 +570,12 @@ const MARKERS = {
   'Cargo.toml': 'rust', 'go.mod': 'go', 'pom.xml': 'java', 'build.gradle': 'java', 'build.gradle.kts': 'kotlin',
   'composer.json': 'php', 'Gemfile': 'ruby', 'pubspec.yaml': 'dart', 'CMakeLists.txt': 'cpp',
   'mix.exs': 'elixir', 'docker-compose.yml': 'docker', 'compose.yaml': 'docker', 'Dockerfile': 'docker',
-  'CLAUDE.md': 'claude', '.claude': 'claude', 'opencode.json': 'opencode', '.opencode': 'opencode', 'index.html': 'web',
+  'CLAUDE.md': 'claude', '.claude': 'claude', 'AGENTS.md': 'agents', 'opencode.json': 'opencode', '.opencode': 'opencode', 'index.html': 'web',
 };
 const EXT_MARKERS = { '.sln': 'dotnet', '.csproj': 'dotnet', '.fsproj': 'dotnet' };
 // Order decides which type becomes the badge of a project.
 const TYPE_PRIORITY = ['rust', 'go', 'python', 'dotnet', 'java', 'kotlin', 'php', 'ruby', 'dart', 'elixir', 'cpp',
-  'deno', 'node', 'web', 'docker', 'claude', 'opencode', 'git'];
+  'deno', 'node', 'web', 'docker', 'claude', 'opencode', 'agents', 'git'];
 const SKIP = new Set(['node_modules', 'dist', 'build', 'out', 'target', 'vendor', 'venv', '.venv', '__pycache__',
   'bin', 'obj', 'coverage', '.next', '.nuxt', '.cache', 'tmp', 'temp']);
 
@@ -787,7 +792,7 @@ ipcMain.on('open:editor', (_e, dir) => {
 });
 
 ipcMain.on('notify', (_e, { title, body, tabId }) => {
-  if (!win || win.isFocused() || !config.desktopNotify) return;
+  if (!win || win.isFocused() || config.notifications !== 'windows') return;
   win.flashFrame(true);
   if (!Notification.isSupported()) return;
   const n = new Notification({ title, body, silent: false });

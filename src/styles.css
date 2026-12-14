@@ -360,6 +360,7 @@ body.sidebar-collapsed #sidebar-resizer { display: none; }
   background: color-mix(in srgb, var(--bc, var(--muted)) 16%, transparent);
 }
 .badge .icon { width: 12px; height: 12px; }
+.badge.project { --bc: var(--accent); }
 .proj-text { min-width: 0; flex: 1; display: flex; align-items: baseline; gap: 7px; }
 .proj-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .proj-branch {
@@ -1431,6 +1432,31 @@ body.paused #bg-layer *, body.paused #bg-layer { animation-play-state: paused !i
 .gv-field input:focus, .gv-field select:focus { border-color: var(--accent); }
 /* only "Stash All" left in the menu: the arrow half goes quiet with the button */
 .gv-commit:disabled + .gv-commit-more:not(:disabled) { background: var(--faint); color: var(--fg); }
+
+/* tooltips (tooltip.js): the toast's surface, small and quick */
+#tooltip {
+  position: fixed;
+  z-index: 9000;
+  max-width: 340px;
+  padding: 5px 9px;
+  border-radius: 7px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 8px 22px -8px rgba(0, 0, 0, 0.6);
+  color: var(--fg);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  translate: 0 -3px;
+  transition: opacity 0.12s ease-out, translate 0.12s ease-out, visibility 0s 0.12s;
+}
+#tooltip[data-side='above'] { translate: 0 3px; }
+#tooltip.show { opacity: 1; visibility: visible; translate: 0 0; transition: opacity 0.12s ease-out, translate 0.12s ease-out; }
+@media (prefers-reduced-motion: reduce) { #tooltip, #tooltip.show { transition: none; } }
 
 /* start screen (index.html, splash.js): the theme is not loaded yet, so fixed colors over the window's
    material. Logo and text fade in only after 0.4 s, so a normal start shows nothing; after an update

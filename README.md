@@ -39,7 +39,7 @@ The agents picked in the installer are on from the start; **Settings → Agents*
 - Command and extra arguments per agent are configurable, e.g. `--model …`.
 
 Tern shows in the sidebar when a session is working (spinner), done, or needs your attention (yellow dot),
-and can raise a Windows notification.
+and notifies you: a card inside Tern, also a Windows notification, or not at all (setting).
 
 - **Claude Code:** works without setup. Tern passes the Claude sessions it starts a few hooks for the status
   (`claude --settings`); your Claude settings stay untouched. Pick *Theme: Dark mode (ANSI colors only)* in
@@ -93,8 +93,8 @@ npm start
 ```
 
 `npm install` also runs `scripts/prune.js` (removes node-pty files Windows x64 doesn't need) and
-`scripts/patch-xterm.js` (fixes two rendering bugs in the xterm.js WebGL renderer and draws links like Warp:
- blue, underlined on hover).
+`scripts/patch-xterm.js` (fixes two rendering bugs in the xterm.js WebGL renderer, draws text with thinner edges like native
+terminals, and draws links like Warp: blue, underlined on hover).
 
 - `main.js`: window, terminals (node-pty), git status, project scan, settings, updates
 - `preload.js`: the bridge between window and main process

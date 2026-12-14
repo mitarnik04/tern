@@ -605,7 +605,8 @@ function flagAttention(tab, body, title) {
   if (now - tab.lastNotify < 3000) return;
   tab.lastNotify = now;
   // The card is only about other sessions: the open one shows its state itself. With Tern in the
-  // background, the Windows notification (a setting, off by default) is what tells you.
+  // background, the Windows notification (setting "windows"; main checks it) is what tells you.
+  if (state.config.notifications === 'off') return;
   if (!active) showToast(tab, body || t('note.attention'));
   api.notify({ title: title || tabLabel(tab), body: body || t('note.attention'), tabId: tab.id });
 }
@@ -1189,19 +1190,11 @@ $('#update-chip').addEventListener('click', () => api.installUpdate());
 
 // ================================================================ pinned folders & projects
 
-const TYPE_BADGES = {
-  rust: ['RS', 1], go: ['GO', 6], python: ['PY', 4], dotnet: ['C#', 5], java: ['JV', 1], kotlin: ['KT', 5],
-  php: ['PHP', 5], ruby: ['RB', 1], dart: ['DT', 6], elixir: ['EX', 5], cpp: ['C++', 4], deno: ['DN', 2],
-  node: ['JS', 3], web: ['WEB', 3], docker: ['DK', 4], claude: ['✳', null], opencode: ['OC', null], git: ['GIT', 2],
-};
-
+// Only one thing matters at a glance: a plain folder, or a project (code, git or agent files).
 function badge(types) {
-  const t = currentTheme();
-  const type = types && types[0];
-  if (!type) return `<span class="badge">${icon('folder', 'tiny')}</span>`;
-  const [label, ansi] = TYPE_BADGES[type] || [type.slice(0, 2).toUpperCase(), 7];
-  const color = ansi === null ? t.accent : t.ansi[ansi];
-  return `<span class="badge" style="--bc:${color}" title="${esc(types.join(', '))}">${esc(label)}</span>`;
+  return types?.length
+    ? `<span class="badge project">${icon('project', 'tiny')}</span>`
+    : `<span class="badge">${icon('folder', 'tiny')}</span>`;
 }
 
 // Every place the app knows: the pinned folders themselves and what was found inside them.
@@ -1784,7 +1777,7 @@ function openSettings() {
   $('#set-depth').value = c.scanDepth;
   $('#set-all-subfolders').checked = c.listAllSubfolders;
   $('#set-pretty-prompt').checked = c.prettyPrompt;
-  $('#set-desktop-notify').checked = c.desktopNotify;
+  $('#set-notifications').value = c.notifications;
   $('#settings').classList.remove('hidden');
 }
 
@@ -1890,7 +1883,7 @@ function bindSettings() {
     rescan();
   });
   $('#set-pretty-prompt').addEventListener('change', (e) => setConfig({ prettyPrompt: e.target.checked }));
-  $('#set-desktop-notify').addEventListener('change', (e) => setConfig({ desktopNotify: e.target.checked }));
+  $('#set-notifications').addEventListener('change', (e) => setConfig({ notifications: e.target.value }));
   $('#set-all-subfolders').addEventListener('change', async (e) => {
     await setConfig({ listAllSubfolders: e.target.checked });
     rescan();

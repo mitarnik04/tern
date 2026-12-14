@@ -17,6 +17,8 @@ const ICON_PATHS = {
   branch: '<line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>',
   spark: '<path d="M12.00 9.80L12.00 2.80M13.29 10.22L16.35 6.01M14.09 11.32L20.18 9.34M14.09 12.68L18.47 14.10M13.29 13.78L17.29 19.28M12.00 14.20L12.00 19.60M10.71 13.78L7.06 18.80M9.91 12.68L5.34 14.16M9.91 11.32L3.06 9.10M10.71 10.22L7.77 6.18"/>',
   code: '<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>',
+  // a project in the sidebar: a building block
+  project: '<path d="M12 2.6 20.5 7.3v9.4L12 21.4 3.5 16.7V7.3Z"/><polyline points="3.8 7.5 12 12 20.2 7.5"/><line x1="12" y1="12" x2="12" y2="21.2"/>',
   x: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
   play: '<polygon points="6 3 20 12 6 21 6 3"/>',
   history: '<path d="M3 12a9 9 0 1 0 9-9 9.8 9.8 0 0 0-6.7 2.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
