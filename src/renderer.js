@@ -706,7 +706,8 @@ function copySelection(tab) {
 async function pasteInto(tab) {
   const clip = await api.readClipboard();
   if (clip.text) tab.term.paste(clip.text);
-  else if (clip.hasImage && tab.ptyId) api.writePty(tab.ptyId, '\x16'); // let the agent read the image itself
+  // An image is read by the agent itself: Claude Code on Windows takes it on Alt+V only, OpenCode on Ctrl+V.
+  else if (clip.hasImage && tab.ptyId) api.writePty(tab.ptyId, tab.kind === 'claude' ? '\x1bv' : '\x16');
 }
 
 function hereDir() {
