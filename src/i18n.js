@@ -132,7 +132,7 @@ window.I18N = {
     'set.depth': 'Suchtiefe',
     'set.allSub': 'Alle Unterordner zeigen (auch ohne Projekt-Marker)',
     'set.unpin': 'Lösen',
-    'set.tip.claude': 'Claude Code: <code>/config</code> → Theme „Dark mode (ANSI colors only)“ wählen, damit Claude die Farben des Themes übernimmt. Für Benachrichtigungen <code>Notifications</code> auf <code>iterm2_with_bell</code> stellen.',
+    'set.tip.claude': 'Claude Code: <code>/config</code> → Theme „Dark mode (ANSI colors only)“ wählen, damit Claude die Farben des Themes übernimmt.',
     'set.tip.opencode': 'OpenCode: Das Theme <code>tern</code> in <code>/themes</code> passt zu deinem Tern-Theme. Benachrichtigungen kommen ohne weitere Einstellung an.',
 
     // backgrounds & colors
@@ -308,7 +308,7 @@ window.I18N = {
     'set.depth': 'Search depth',
     'set.allSub': 'Show all subfolders (even without project markers)',
     'set.unpin': 'Unpin',
-    'set.tip.claude': 'Claude Code: pick <code>/config</code> → theme “Dark mode (ANSI colors only)” so Claude uses the theme’s colors. For notifications set <code>Notifications</code> to <code>iterm2_with_bell</code>.',
+    'set.tip.claude': 'Claude Code: pick <code>/config</code> → theme “Dark mode (ANSI colors only)” so Claude uses the theme’s colors.',
     'set.tip.opencode': 'OpenCode: the theme <code>tern</code> in <code>/themes</code> matches your Tern theme. Notifications work without any setup.',
 
     'bg.none': 'None', 'bg.aurora': 'Aurora', 'bg.halo': 'Halo', 'bg.sterne': 'Starfield', 'bg.lava': 'Lava lamp', 'bg.image': 'Custom image',

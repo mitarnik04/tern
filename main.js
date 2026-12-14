@@ -153,6 +153,12 @@ function createWindow() {
   // Shown with its first painted frame (the start screen). maximize() shows a hidden window at once, so it
   // waits too: called earlier, the window stood empty until the page painted, after an update for many seconds.
   win.once('ready-to-show', () => (w.maximized ? win.maximize() : win.show()));
+  // Links never open inside Tern: web pages go to the default browser, anything else is dropped.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.on('console-message', (e) => {
     if (e.level === 'warning' || e.level === 'error') console.log(`[renderer:${e.level}] ${e.message}`);
   });

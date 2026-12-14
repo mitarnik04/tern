@@ -200,6 +200,8 @@ function termOptions() {
     rescaleOverlappingGlyphs: true,
     theme: xtermTheme(currentTheme()),
     windowsPty: { backend: 'conpty', buildNumber: state.appInfo.windowsBuild },
+    // Links the agents write as OSC 8 hyperlinks; xterm would open them in a window of its own.
+    linkHandler: { activate: (_e, uri) => api.openExternal(uri), allowNonHttpProtocols: false },
   };
 }
 
@@ -434,6 +436,7 @@ function setWebgl(tab, on) {
 
 function activateTab(id) {
   state.activeId = id;
+  dismissToast(id); // you are looking at it now
   for (const tab of state.tabs) {
     const active = tab.id === id;
     setWebgl(tab, active);
@@ -595,14 +598,16 @@ function handleOsc99(tab, data) {
 }
 
 function flagAttention(tab, body, title) {
-  const visible = tab.id === state.activeId && document.hasFocus();
-  if (visible) return;
+  const active = tab.id === state.activeId;
+  if (active && document.hasFocus()) return;
   tab.attention = true;
   renderTabs();
   const now = Date.now();
   if (now - tab.lastNotify < 3000) return;
   tab.lastNotify = now;
-  showToast(tab, body || t('note.attention'));
+  // The card is only about other sessions: the open one shows its state itself. With Tern in the
+  // background, the Windows notification (a setting, off by default) is what tells you.
+  if (!active) showToast(tab, body || t('note.attention'));
   api.notify({ title: title || tabLabel(tab), body: body || t('note.attention'), tabId: tab.id });
 }
 
@@ -1127,8 +1132,8 @@ $('#tab-list').addEventListener('dragend', () => {
 
 // ---------------------------------------------------------------- in-app notifications
 
-// Small cards at the top left of the terminal area. Their timer only runs while the window
-// is in front, so nothing disappears while you are looking elsewhere.
+// Small cards at the top right of the terminal area. They go away by themselves after a few seconds,
+// also while Tern is in the background; the session's status stays in the sidebar.
 const toasts = new Map(); // tabId -> { el, timer }
 
 function showToast(tab, text) {
@@ -1155,7 +1160,7 @@ function showToast(tab, text) {
 
 function armToast(id) {
   const t = toasts.get(id);
-  if (!t || !document.hasFocus()) return;
+  if (!t) return;
   clearTimeout(t.timer);
   t.timer = setTimeout(() => dismissToast(id), 6000);
 }
@@ -1170,7 +1175,6 @@ function dismissToast(id) {
   setTimeout(() => t.el.remove(), 400);
 }
 
-window.addEventListener('focus', () => { for (const id of toasts.keys()) armToast(id); });
 
 // A downloaded update shows a chip in the top bar, like Warp; clicking it opens the installer.
 let updateVersion = null;

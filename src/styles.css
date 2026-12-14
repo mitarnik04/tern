@@ -985,12 +985,12 @@ body.paused #bg-layer *, body.paused #bg-layer { animation-play-state: paused !i
 }
 .ctx-dot.none.selected { box-shadow: inset 0 0 0 1.5px var(--muted), 0 0 0 2px var(--surface), 0 0 0 4px var(--fg); }
 
-/* ------------------------------------------------------------ in-app notifications (top left) */
+/* ------------------------------------------------------------ in-app notifications (top right) */
 
 #toasts {
   position: absolute;
   top: calc(var(--topbar-h) + 10px);
-  left: 22px;
+  right: 22px;
   z-index: 40;
   display: flex;
   flex-direction: column;
