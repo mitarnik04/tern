@@ -94,6 +94,24 @@ if (!config.fontSizeV2) {
   if (config.fontSize === 14) config.fontSize = 16;
   config.fontSizeV2 = true;
 }
+// The agents picked in the installer (build/installer.nsh): applied once, also over existing settings,
+// since a reinstall asked again; then the file goes.
+{
+  const setupFile = path.join(app.getPath('userData'), 'installer-setup.ini');
+  let text = null;
+  try { text = fs.readFileSync(setupFile, 'utf8'); } catch { /* no fresh install */ }
+  if (text !== null) {
+    const ini = Object.fromEntries([...text.matchAll(/^\s*(\w+)\s*=\s*(.*?)\s*$/gm)].map((m) => [m[1], m[2]]));
+    const agents = { claude: ['claude'], opencode: ['opencode'], both: ['claude', 'opencode'] }[ini.agents];
+    if (agents) {
+      config.agents = agents;
+      if (!agents.includes(config.defaultAgent)) config.defaultAgent = agents[0];
+    }
+    if (ini.opencodeTernTheme === '0' || ini.opencodeTernTheme === '1') config.opencodeTernTheme = ini.opencodeTernTheme === '1';
+    try { fs.rmSync(setupFile, { force: true }); } catch { /* removed next time */ }
+    setTimeout(() => saveConfig(), 0);
+  }
+}
 // First start of a new version: remove what the old one left behind, so no stale files pile up.
 // The installer already replaced the program files; here go the downloaded installer and caches
 // built for the old version (Chromium rebuilds them). Runs before Chromium opens the caches.

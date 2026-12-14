@@ -11,8 +11,9 @@ Windows 10/11, x64. Built with Electron, xterm.js (WebGL) and node-pty (ConPTY).
 ## Install
 
 1. Download `Tern-Setup-x.y.z.exe` from the [latest release](https://github.com/mitarnik04/tern/releases/latest).
-2. Run it. The installer asks for the language (English or German) and installs for your user only,
-   so no admin rights are needed.
+2. Run it. The installer asks for the language (English or German) and which agents you use (Claude Code,
+   OpenCode or both; with OpenCode also whether it takes the Tern theme or keeps your own). It installs for
+   your user only, so no admin rights are needed.
 3. Windows SmartScreen may warn that the app is unrecognized, because the installer isn't code-signed.
    Click **More info → Run anyway**.
 
@@ -30,7 +31,7 @@ chip appears in the top bar. Click it, then click **Install** in the installer; 
 
 ## Agents
 
-Open **Settings → Agents** and turn on Claude Code, OpenCode or both.
+The agents picked in the installer are on from the start; **Settings → Agents** changes them later.
 
 - With one agent, every "start" button and shortcut uses it.
 - With both, the small switch in the project search (and the setting *Default agent*) decides which one a

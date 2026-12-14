@@ -16,9 +16,106 @@
 !macroend
 
 ; An update started from Tern's "Install update" chip skips the folder page; this page takes its place,
-; so updating is one click on "Install".
+; so updating is one click on "Install". A new install asks instead which agents Tern starts.
 !macro customPageAfterChangeDir
   Page custom ternUpdatePage
+  Page custom ternAgentsPage ternAgentsLeave
+
+  Var ternAgents     ; claude | opencode | both
+  Var ternOcTheme    ; 1: OpenCode sessions in Tern use the Tern theme
+  Var ternRadioClaude
+  Var ternRadioOc
+  Var ternRadioBoth
+  Var ternOcCheck
+
+  Function ternAgentsPage
+    ${If} ${isUpdated}
+      Abort
+    ${EndIf}
+    ${If} $ternAgents == ""
+      StrCpy $ternAgents "claude"
+      StrCpy $ternOcTheme "0"
+    ${EndIf}
+    ${If} $LANGUAGE == 1031
+      !insertmacro MUI_HEADER_TEXT "Coding-Agenten" "Womit arbeitest du in Tern?"
+      StrCpy $R1 "Tern startet Sessions mit:"
+      StrCpy $R2 "Claude Code und OpenCode"
+      StrCpy $R3 "OpenCode mit dem Tern-Theme starten"
+      StrCpy $R4 "Aus: OpenCode behält dein eigenes Theme. An: OpenCode-Sessions in Tern übernehmen die Farben deines Tern-Themes; deine OpenCode-Konfiguration wird dabei nicht verändert."
+      StrCpy $R5 "Beides kannst du später in Tern unter Einstellungen → Agenten ändern."
+    ${Else}
+      !insertmacro MUI_HEADER_TEXT "Coding agents" "What do you work with in Tern?"
+      StrCpy $R1 "Tern starts sessions with:"
+      StrCpy $R2 "Claude Code and OpenCode"
+      StrCpy $R3 "Start OpenCode with the Tern theme"
+      StrCpy $R4 "Off: OpenCode keeps your own theme. On: OpenCode sessions in Tern take the colors of your Tern theme; your OpenCode configuration is not changed."
+      StrCpy $R5 "You can change both later in Tern under Settings → Agents."
+    ${EndIf}
+    nsDialogs::Create 1018
+    Pop $R0
+    ${NSD_CreateLabel} 0 0 100% 12u $R1
+    Pop $R0
+    ${NSD_CreateRadioButton} 10u 16u 90% 12u "Claude Code"
+    Pop $ternRadioClaude
+    ${NSD_CreateRadioButton} 10u 30u 90% 12u "OpenCode"
+    Pop $ternRadioOc
+    ${NSD_CreateRadioButton} 10u 44u 90% 12u $R2
+    Pop $ternRadioBoth
+    ${NSD_CreateCheckbox} 0 68u 100% 12u $R3
+    Pop $ternOcCheck
+    ${NSD_CreateLabel} 12u 82u 88% 30u $R4
+    Pop $R0
+    ${NSD_CreateLabel} 0 124u 100% 12u $R5
+    Pop $R0
+    ${If} $ternAgents == "opencode"
+      ${NSD_Check} $ternRadioOc
+    ${ElseIf} $ternAgents == "both"
+      ${NSD_Check} $ternRadioBoth
+    ${Else}
+      ${NSD_Check} $ternRadioClaude
+    ${EndIf}
+    ${If} $ternOcTheme == "1"
+      ${NSD_Check} $ternOcCheck
+    ${EndIf}
+    ${NSD_OnClick} $ternRadioClaude ternAgentsClick
+    ${NSD_OnClick} $ternRadioOc ternAgentsClick
+    ${NSD_OnClick} $ternRadioBoth ternAgentsClick
+    Call ternAgentsSync
+    nsDialogs::Show
+  FunctionEnd
+
+  Function ternAgentsClick
+    Pop $R9 ; the clicked control
+    Call ternAgentsSync
+  FunctionEnd
+
+  ; the theme choice only matters when OpenCode is one of the agents
+  Function ternAgentsSync
+    ${NSD_GetState} $ternRadioClaude $R9
+    ${If} $R9 == ${BST_CHECKED}
+      EnableWindow $ternOcCheck 0
+    ${Else}
+      EnableWindow $ternOcCheck 1
+    ${EndIf}
+  FunctionEnd
+
+  Function ternAgentsLeave
+    ${NSD_GetState} $ternRadioOc $R9
+    ${NSD_GetState} $ternRadioBoth $R8
+    ${If} $R9 == ${BST_CHECKED}
+      StrCpy $ternAgents "opencode"
+    ${ElseIf} $R8 == ${BST_CHECKED}
+      StrCpy $ternAgents "both"
+    ${Else}
+      StrCpy $ternAgents "claude"
+    ${EndIf}
+    ${NSD_GetState} $ternOcCheck $R9
+    ${If} $R9 == ${BST_CHECKED}
+      StrCpy $ternOcTheme "1"
+    ${Else}
+      StrCpy $ternOcTheme "0"
+    ${EndIf}
+  FunctionEnd
 
   Function ternUpdatePage
     ${IfNot} ${isUpdated}
@@ -77,6 +174,13 @@
   ${Else}
     WriteRegStr HKCU "Software\Tern" "Language" "en"
   ${EndIf}
+  ; The choices from the agents page; Tern applies them on its next start, also over existing
+  ; settings, and deletes the file (main.js). Updates and silent installs show no page and write nothing.
+  ${If} $ternAgents != ""
+    CreateDirectory "$APPDATA\Tern"
+    WriteINIStr "$APPDATA\Tern\installer-setup.ini" "Tern" "agents" "$ternAgents"
+    WriteINIStr "$APPDATA\Tern\installer-setup.ini" "Tern" "opencodeTernTheme" "$ternOcTheme"
+  ${EndIf}
 !macroend
 
 ; Uninstall leaves nothing behind except, if wanted, the settings. Updates run the old uninstaller too
@@ -109,6 +213,7 @@
       Delete "$APPDATA\Tern\opencode-tui.json"
       Delete "$APPDATA\Tern\opencode-plugin.js"
       Delete "$APPDATA\Tern\claude-status.json"
+      Delete "$APPDATA\Tern\installer-setup.ini"
       Goto ternUninstallDone
     ternWipeAll:
       RMDir /r "$APPDATA\Tern"
