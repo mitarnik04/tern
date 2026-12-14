@@ -1353,7 +1353,7 @@ body.paused #bg-layer *, body.paused #bg-layer { animation-play-state: paused !i
 .gv-diffname b { color: var(--fg); font-weight: 600; }
 .gv-diffname .arrow { margin: 0 4px; }
 .gv-diffwrap { flex: 1; min-height: 0; display: flex; }
-.gv-diff { flex: 1; min-width: 0; overflow: auto; padding: 4px 0 16px; font: 12.5px/20px var(--mono); user-select: text; }
+.gv-diff { flex: 1; min-width: 0; overflow: auto; padding: 4px 0 16px; font: var(--term-size, 12.5px)/1.4 var(--mono); user-select: text; }
 .dl { display: flex; min-width: max-content; }
 .dl .ln { width: 52px; flex: none; padding-right: 12px; text-align: right; color: var(--muted); opacity: 0.55; user-select: none; font-variant-numeric: tabular-nums; }
 .dl .mk { width: 16px; flex: none; text-align: center; user-select: none; }

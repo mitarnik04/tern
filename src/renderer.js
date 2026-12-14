@@ -78,6 +78,7 @@ function applyTheme() {
   root.setProperty('--syn-num', t.ansi[6]);
   root.setProperty('--syn-name', t.ansi[4]);
   root.setProperty('--mono', `"${state.config.fontFamily}", Hack, "Cascadia Mono", Consolas, monospace`);
+  applyTermSize();
   root.setProperty('--sidebar-w', state.config.sidebarWidth + 'px');
   document.body.classList.toggle('sidebar-collapsed', !!state.config.sidebarCollapsed);
   api.setTitleBarSymbolColor(t.fg, t.dark);
@@ -786,9 +787,15 @@ document.addEventListener('keydown', (e) => {
   if (action) { e.preventDefault(); action(); }
 });
 
+// the diff view reads code in the terminal's font size, as Warp does
+function applyTermSize() {
+  document.documentElement.style.setProperty('--term-size', state.config.fontSize + 'px');
+}
+
 function changeFontSize(delta) {
   const size = delta === 0 ? 16 : Math.min(28, Math.max(9, state.config.fontSize + delta));
   setConfig({ fontSize: size });
+  applyTermSize();
   for (const tab of state.tabs) if (tab.term) { tab.term.options.fontSize = size; scheduleFit(tab); }
 }
 
@@ -1893,6 +1900,7 @@ function bindSettings() {
   $('#set-font-size').addEventListener('change', (e) => {
     const fontSize = Math.min(28, Math.max(9, Number(e.target.value) || 16));
     setConfig({ fontSize });
+    applyTermSize();
     applyTermOption('fontSize', fontSize);
   });
   $('#set-cursor').addEventListener('change', (e) => { setConfig({ cursorStyle: e.target.value }); applyTermOption('cursorStyle', e.target.value); });
