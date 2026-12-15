@@ -7,6 +7,15 @@
         "rule": "overused-font",
         "value": "inter",
         "createdAt": "2026-12-11T19:48:03.992Z"
+      },
+      {
+        "rule": "marquee",
+        "value": "*",
+        "files": [
+          "src/index.html"
+        ],
+        "createdAt": "2026-12-14T23:47:58.463Z",
+        "reason": "Claude: the only match is .gv-progress, an indeterminate progress line shown only while a git refresh runs past 300 ms (as VS Code's showProgress); static under prefers-reduced-motion"
       }
     ]
   }

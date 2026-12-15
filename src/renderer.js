@@ -42,7 +42,20 @@ function mix(hex, target, amount) {
 
 async function setConfig(patch) {
   Object.assign(state.config, patch);
+  refreshResets();
   await api.setConfig(patch);
+}
+
+// Settings a tab can put back to their defaults; its button is off while they all are.
+const RESETS = {
+  terminal: ['fontFamily', 'fontSize', 'cursorStyle', 'shell', 'prettyPrompt'],
+  appearance: ['theme', 'opacity', 'material', 'background', 'bgImageDim', 'bgImageBlur'], // a chosen image stays
+};
+function refreshResets() {
+  if (!state.defaults) return;
+  for (const [tab, keys] of Object.entries(RESETS)) {
+    $(`#set-reset-${tab}`).disabled = keys.every((k) => state.config[k] === state.defaults[k]);
+  }
 }
 
 // ================================================================ theme
@@ -274,7 +287,7 @@ async function openTab({ cwd, kind = 'shell', agentArgs = '' }) {
     busy: false, attention: false, activity: false, exited: false, lastNotify: 0, color: null,
   };
   state.tabs.push(tab);
-  state.layout.push({ type: 'tab', id });
+  addToLayout(id);
   activateTab(id);
 
   term.open(wrap);
@@ -342,7 +355,7 @@ function openViewTab({ kind, cwd }) {
     busy: false, attention: false, activity: false, exited: false, lastNotify: 0, color: null,
   };
   state.tabs.push(tab);
-  state.layout.push({ type: 'tab', id });
+  addToLayout(id);
   mountView(tab);
   activateTab(id);
   refreshGit(tab);
@@ -472,6 +485,9 @@ function setWebgl(tab, on) {
 
 function activateTab(id) {
   state.activeId = id;
+  // a session in a collapsed folder opens it, whichever way it was reached, so its row can show it is the active one
+  const folder = state.layout.find((e) => e.type === 'group' && e.collapsed && e.tabs.includes(id));
+  if (folder) folder.collapsed = false;
   dismissToast(id); // you are looking at it now
   for (const tab of state.tabs) {
     const active = tab.id === id;
@@ -946,10 +962,90 @@ function flatOrder() {
   return state.layout.flatMap((e) => (e.type === 'tab' ? [e.id] : e.tabs));
 }
 
-// keep state.tabs in sidebar order, so Strg+1–9 and Strg+Tab follow what you see
+// keep state.tabs in sidebar order, so Strg+1–9 and Strg+Tab follow what you see; folders pinned to the bottom
+// stay below everything else, whatever was added or dropped after them
 function syncTabOrder() {
+  state.layout = [...state.layout.filter((e) => !e.pinned), ...state.layout.filter((e) => e.pinned)];
   const order = flatOrder();
   state.tabs.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+}
+
+// a new session: into the folder the settings give its kind, else last in the list, above folders pinned to the bottom
+function addToLayout(id) {
+  const rule = ruleFor(tabById(id));
+  if (rule) {
+    const group = groupForRule(rule);
+    group.tabs.push(id);
+  } else {
+    state.layout.push({ type: 'tab', id });
+  }
+  syncTabOrder();
+}
+
+function pinGroup(group, pinned) {
+  group.pinned = pinned;
+  if (pinned) state.layout.push(...state.layout.splice(state.layout.indexOf(group), 1)); // below the ones pinned before
+  if (group.ruleId) updateRule(group.ruleId, { pinned });
+  syncTabOrder();
+  renderTabs();
+}
+
+// ---------------------------------------------------------------- session folders from the settings
+// A folder defined in the settings takes the sessions of its kinds when they open, for one project or for all; it
+// comes when the first of them opens and goes with the last, like any folder. One without kinds fills itself with
+// nothing, so it stands ready from the start, empty, to drop sessions into. Only the definitions are saved.
+
+const folderRules = () => state.config.sessionFolders || [];
+const ruleById = (id) => folderRules().find((r) => r.id === id);
+const ruleGroup = (rule) => state.layout.find((e) => e.type === 'group' && e.ruleId === rule.id);
+const standing = (group) => { const r = group.ruleId && ruleById(group.ruleId); return !!r && !r.kinds.length; };
+
+// the folder for a session that opens: one for its project before one for all projects, then the first in the list
+function ruleFor(tab) {
+  const kind = tab.view || tab.kind;
+  const fits = folderRules().filter((r) => r.kinds.includes(kind) && (!r.project || insidePath(tab.cwd, r.project)));
+  return fits.find((r) => r.project) || fits[0] || null;
+}
+
+function groupForRule(rule) {
+  let group = ruleGroup(rule);
+  if (!group) {
+    group = { type: 'group', id: ++groupSeq, name: rule.name, collapsed: false, tabs: [], ruleId: rule.id, pinned: !!rule.pinned };
+    state.layout.push(group);
+  }
+  return group;
+}
+
+function updateRule(id, patch) {
+  setConfig({ sessionFolders: folderRules().map((r) => (r.id === id ? { ...r, ...patch } : r)) });
+}
+
+// after the definitions changed: names and pins follow, folders without kinds stand ready, and a folder whose
+// definition is gone or now waits for sessions goes if it is empty
+function applyFolderRules() {
+  for (const group of state.layout.filter((e) => e.type === 'group' && e.ruleId)) {
+    const rule = ruleById(group.ruleId);
+    if (!rule) delete group.ruleId;
+    else {
+      group.name = rule.name;
+      if (!!rule.pinned !== !!group.pinned) {
+        group.pinned = !!rule.pinned;
+        if (group.pinned) state.layout.push(...state.layout.splice(state.layout.indexOf(group), 1));
+      }
+    }
+    if (!group.tabs.length && !standing(group)) state.layout = state.layout.filter((e) => e !== group);
+  }
+  for (const rule of folderRules()) if (!rule.kinds.length) groupForRule(rule);
+  syncTabOrder();
+  renderTabs();
+}
+
+// a folder made in the sidebar becomes one of the settings: it stands ready from the next start on
+function keepGroup(group) {
+  const rule = { id: crypto.randomUUID(), name: group.name, kinds: [], project: null, pinned: !!group.pinned };
+  group.ruleId = rule.id;
+  setConfig({ sessionFolders: [...folderRules(), rule] });
+  renderTabs();
 }
 
 function detachTab(id) {
@@ -961,7 +1057,7 @@ function detachTab(id) {
 function forgetTab(id) {
   const owner = state.layout.find((e) => e.type === 'group' && e.tabs.includes(id));
   detachTab(id);
-  if (owner && !owner.tabs.length) state.layout = state.layout.filter((e) => e !== owner);
+  if (owner && !owner.tabs.length && !standing(owner)) state.layout = state.layout.filter((e) => e !== owner);
 }
 
 function createGroup({ withTab = null, rename = true } = {}) {
@@ -1024,6 +1120,7 @@ function renderTabs() {
           <div class="sgroup-head" data-gid="${e.id}" draggable="true">
             <span class="sgroup-chevron">${icon('chevron')}</span>
             <span class="sgroup-name">${esc(e.name)}</span>
+            ${e.pinned ? `<span class="sgroup-pin" title="${esc(t('tab.pinnedBottom'))}">${icon('to-bottom')}</span>` : ''}
             <span class="sgroup-count">${e.collapsed && waiting ? '<span class="st attention"></span>' : e.collapsed && busy ? '<span class="spinner"></span>' : e.tabs.length}</span>
           </div>
           <ul class="sgroup-body">
@@ -1060,7 +1157,10 @@ function startRename(nameEl, target) {
     done = true;
     if (save && input.value.trim() !== original) { // unchanged: keep the automatic name
       const v = input.value.trim();
-      if (isGroup) target.name = v || t('tab.newFolder');
+      if (isGroup) {
+        target.name = v || t('tab.newFolder');
+        if (target.ruleId) updateRule(target.ruleId, { name: target.name });
+      }
       else target.customName = v;
     }
     input.remove();
@@ -1138,6 +1238,10 @@ $('#sessions-section').addEventListener('contextmenu', (e) => {
   if (head) {
     const g = groupById(Number(head.dataset.gid));
     showMenu(e.clientX, e.clientY, [
+      { label: t(g.pinned ? 'menu.unpinBottom' : 'menu.pinBottom'), icon: 'to-bottom', action: () => pinGroup(g, !g.pinned) },
+      g.ruleId
+        ? { label: t('menu.editFolder'), icon: 'settings', action: () => openSettings('sessions') }
+        : { label: t('menu.keepFolder'), icon: 'archive', action: () => keepGroup(g) },
       { label: t('menu.dissolve'), icon: 'folder', action: () => dissolveGroup(g) },
       'sep',
       { label: t('menu.closeFolder'), icon: 'x', danger: true, action: () => [...g.tabs].forEach(closeTab) },
@@ -1813,14 +1917,12 @@ function renderAgentSettings() {
   $('#row-default-agent').classList.toggle('hidden', on.length < 2);
   $('#set-default-agent').innerHTML = on.map((a) => `<option value="${a}" ${a === def ? 'selected' : ''}>${AGENTS[a].full}</option>`).join('');
   $('#agent-settings').innerHTML = on.map((a) => `
-    <label class="row"><span>${esc(t('set.cmd', { agent: AGENTS[a].full }))}</span><input type="text" data-agent-cmd="${a}" value="${esc(c[a + 'Command'] || AGENTS[a].command)}" spellcheck="false"></label>
-    <label class="row"><span>${esc(t('set.args', { agent: AGENTS[a].full }))}</span><input type="text" data-agent-args="${a}" value="${esc(c[a + 'Args'] || '')}" placeholder="${esc(t('set.args.ph'))}" spellcheck="false"></label>`).join('');
-  if (on.includes('opencode')) {
-    $('#agent-settings').insertAdjacentHTML('beforeend', `
-    <label class="row"><span>${esc(t('set.ocTheme'))}</span><input type="checkbox" id="set-oc-theme" ${c.opencodeTernTheme !== false ? 'checked' : ''}></label>`);
-  }
+    <h3>${AGENTS[a].full}</h3>
+    <label class="row"><span>${esc(t('set.cmd'))}</span><input type="text" data-agent-cmd="${a}" value="${esc(c[a + 'Command'] || AGENTS[a].command)}" spellcheck="false"></label>
+    <label class="row"><span>${esc(t('set.args'))}</span><input type="text" data-agent-args="${a}" value="${esc(c[a + 'Args'] || '')}" placeholder="${esc(t('set.args.ph'))}" spellcheck="false"></label>
+    ${a === 'opencode' ? `<label class="row"><span><span>${esc(t('set.ocTheme'))}</span><span class="row-desc">${esc(t('set.ocTheme.desc'))}</span></span><input type="checkbox" id="set-oc-theme" ${c.opencodeTernTheme !== false ? 'checked' : ''}></label>` : ''}`).join('');
   $('#agent-tips').innerHTML = on.filter((a) => a !== 'opencode' || c.opencodeTernTheme === false)
-    .map((a) => `<p class="muted small">${t('set.tip.' + a)}</p>`).join('');
+    .map((a) => `<p class="muted small set-intro">${t('set.tip.' + a)}</p>`).join('');
 }
 
 // After switching agents on/off or changing the default: redraw everything that names them.
@@ -1887,7 +1989,120 @@ function renderRootsList() {
   };
 }
 
-function openSettings() {
+// ---------------------------------------------------------------- settings tabs
+let settingsTab = 'general'; // the last one shown, for the next time settings open
+
+function showSettingsTab(id) {
+  settingsTab = id;
+  for (const b of document.querySelectorAll('.set-tab')) {
+    const on = b.dataset.tab === id;
+    b.setAttribute('aria-selected', String(on));
+    b.tabIndex = on ? 0 : -1;
+  }
+  for (const p of document.querySelectorAll('.set-panel')) p.hidden = p.dataset.panel !== id;
+  $('#set-panel-title').textContent = $(`#set-tab-${id} > span:last-child`).textContent;
+  $('.settings-body').scrollTop = 0;
+}
+
+// ---------------------------------------------------------------- session folders (settings)
+const FOLDER_KINDS = () => [
+  ...Object.values(AGENTS).map((a) => ({ id: a.id, label: a.full })),
+  { id: 'shell', label: t('set.fr.shell') },
+  { id: 'git', label: t('gv.title') },
+  { id: 'worktrees', label: t('gv.wtTitle') },
+];
+
+function renderFolderRules() {
+  const rules = folderRules();
+  const projects = allProjects().slice().sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  const projectOptions = (rule) => {
+    const list = rule.project && !projects.some((p) => samePath(p.path, rule.project))
+      ? [...projects, { path: rule.project, name: prettyPath(rule.project) }] : projects; // no longer among the pinned ones
+    return `<option value="">${esc(t('set.fr.allProjects'))}</option>`
+      + list.map((p) => `<option value="${esc(p.path)}" title="${esc(p.path)}" ${samePath(p.path, rule.project) ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+  };
+  $('#folder-rules').innerHTML = `
+    <p class="muted small set-intro">${esc(t('set.fr.hint'))}</p>
+    ${rules.length ? rules.map((r) => `
+      <div class="fr-item" data-rule="${esc(r.id)}">
+        <div class="fr-line">
+          <input type="text" class="fr-name" value="${esc(r.name)}" spellcheck="false" aria-label="${esc(t('set.fr.name'))}">
+          <select class="fr-project" aria-label="${esc(t('set.fr.project'))}">${projectOptions(r)}</select>
+          <button class="icon-btn fr-pin" data-act="pin" aria-pressed="${!!r.pinned}" title="${esc(t('menu.pinBottom'))}">${icon('to-bottom')}</button>
+          <button class="icon-btn fr-del" data-act="remove" title="${esc(t('set.fr.remove'))}">${icon('trash')}</button>
+        </div>
+        <div class="fr-kinds" role="group" aria-label="${esc(t('set.fr.kinds'))}">
+          ${FOLDER_KINDS().map((k) => `<button class="chip fr-kind" data-kind="${k.id}" aria-pressed="${r.kinds.includes(k.id)}">${icon(kindIcon(k.id))}<span>${esc(k.label)}</span></button>`).join('')}
+        </div>
+        ${r.kinds.length ? '' : `<p class="muted small fr-standing">${esc(t('set.fr.standing'))}</p>`}
+      </div>`).join('') : `<p class="muted small fr-empty">${esc(t('set.fr.empty'))}</p>`}
+    <button class="ghost-btn fr-add" data-act="add">${icon('plus')}<span>${esc(t('set.fr.add'))}</span></button>`;
+}
+
+function changeRules(rules) {
+  setConfig({ sessionFolders: rules });
+  applyFolderRules();
+  renderFolderRules();
+}
+
+function bindFolderRules() {
+  const el = $('#folder-rules');
+  const ruleOf = (e) => e.target.closest('[data-rule]')?.dataset.rule;
+  el.addEventListener('click', (e) => {
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    const kind = e.target.closest('[data-kind]')?.dataset.kind;
+    const id = ruleOf(e);
+    const rules = folderRules();
+    if (act === 'add') {
+      const rule = { id: crypto.randomUUID(), name: t('tab.newFolder'), kinds: [], project: null, pinned: false };
+      changeRules([...rules, rule]);
+      const input = el.querySelector(`[data-rule="${rule.id}"] .fr-name`);
+      input.focus();
+      input.select();
+    } else if (act === 'remove') {
+      const rule = rules.find((r) => r.id === id);
+      gvDialog({
+        title: t('set.fr.delTitle', { name: rule.name }),
+        body: esc(t('set.fr.delBody')),
+        buttons: [{ label: t('set.fr.delOk'), kind: 'danger primary', value: true }, { label: t('gv.cancel'), value: null }],
+      }).then((ok) => {
+        if (ok) changeRules(folderRules().filter((r) => r.id !== id));
+        else el.querySelector(`[data-rule="${id}"] .fr-del`)?.focus();
+      });
+    } else if (act === 'pin') {
+      changeRules(rules.map((r) => (r.id === id ? { ...r, pinned: !r.pinned } : r)));
+    } else if (kind) {
+      changeRules(rules.map((r) => (r.id === id
+        ? { ...r, kinds: r.kinds.includes(kind) ? r.kinds.filter((k) => k !== kind) : [...r.kinds, kind] } : r)));
+      el.querySelector(`[data-rule="${id}"] [data-kind="${kind}"]`)?.focus(); // the list was drawn anew
+    }
+  });
+  el.addEventListener('change', (e) => {
+    const id = ruleOf(e);
+    if (!id) return;
+    if (e.target.matches('.fr-name')) {
+      const name = e.target.value.trim() || t('tab.newFolder');
+      setConfig({ sessionFolders: folderRules().map((r) => (r.id === id ? { ...r, name } : r)) });
+      applyFolderRules(); // the folder in the sidebar takes the name; the field keeps its focus
+    }
+    if (e.target.matches('.fr-project')) {
+      changeRules(folderRules().map((r) => (r.id === id ? { ...r, project: e.target.value || null } : r)));
+    }
+  });
+  el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('.fr-name')) e.target.blur(); });
+}
+
+// The editors Tern can open folders in (main.js finds each program); the own command comes last.
+const EDITORS = [['vscode', 'Visual Studio Code'], ['vs', 'Visual Studio'], ['webstorm', 'WebStorm']];
+function renderEditorPick() {
+  const pick = $('#set-editor-pick');
+  $('#set-editor').hidden = state.config.editor !== 'custom';
+  pick.innerHTML = EDITORS.map(([id, name]) => `<option value="${id}">${name}</option>`).join('')
+    + `<option value="custom">${esc(t('set.editor.custom'))}</option>`;
+  pick.value = state.config.editor;
+}
+
+function openSettings(tab) {
   const c = state.config;
   $('#set-language').value = window.LANG;
   renderThemeGrid();
@@ -1902,21 +2117,28 @@ function openSettings() {
   $('#set-shell').value = c.shell;
   renderAgentSettings();
   $('#set-editor').value = c.editorCommand;
+  renderEditorPick();
   $('#set-depth').value = c.scanDepth;
   $('#set-all-subfolders').checked = c.listAllSubfolders;
   $('#set-pretty-prompt').checked = c.prettyPrompt;
+  refreshResets();
   $('#set-auto-fetch').checked = c.autoFetch;
   $('#set-notifications').value = c.notifications;
+  renderFolderRules();
+  showSettingsTab(typeof tab === 'string' ? tab : settingsTab); // a click handler passes its event
   $('#settings').classList.remove('hidden');
+  $(`#set-tab-${settingsTab}`).focus();
 }
 
-const FONTS = ['Hack', 'Cascadia Code', 'Cascadia Mono', 'Consolas', 'JetBrains Mono', 'Fira Code', 'CaskaydiaCove Nerd Font'];
+// Fonts measured against Warp at the same size: the same rows and cells (Hack 19/10 px, both others 19/9 px at 16 px).
+// Cascadia Mono and Consolas come with Windows; Hack is bundled.
+const FONTS = ['Hack', 'Cascadia Mono', 'Consolas'];
 
-// the common fonts, the current one if it is a font of the user's own, and "Other font …"
+// the measured fonts, the current one if it is a font of the user's own, and "Other font …"
 function renderFontPick(current) {
   const list = FONTS.includes(current) ? FONTS : [...FONTS, current];
   const pick = $('#set-font-pick');
-  pick.innerHTML = list.map((f) => `<option value="${esc(f)}">${esc(f)}</option>`).join('')
+  pick.innerHTML = list.map((f) => `<option value="${esc(f)}">${esc(f === state.defaults?.fontFamily ? t('set.font.default', { font: f }) : f)}</option>`).join('')
     + `<option value="">${esc(t('set.font.other'))}</option>`;
   pick.value = current;
 }
@@ -1943,11 +2165,28 @@ function setLanguage(lang) {
   renderBgOptions();
   renderRootsList();
   renderFontPick(state.config.fontFamily);
+  renderEditorPick();
+  renderFolderRules();
+  showSettingsTab(settingsTab);
   $('#project-filter').placeholder = state.launcherScope
     ? t('launch.searchIn', { name: findPin(state.launcherScope)?.name || t('launch.folder') }) : t('launch.search');
 }
 
 function bindSettings() {
+  const nav = $('.settings-nav');
+  nav.addEventListener('click', (e) => { const b = e.target.closest('.set-tab'); if (b) showSettingsTab(b.dataset.tab); });
+  // arrow keys move between the tabs, as in a tab list of Windows
+  nav.addEventListener('keydown', (e) => {
+    const tabs = [...nav.querySelectorAll('.set-tab')];
+    const i = tabs.findIndex((b) => b.dataset.tab === settingsTab);
+    const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    const next = tabs[(to + tabs.length) % tabs.length];
+    showSettingsTab(next.dataset.tab);
+    next.focus();
+  });
+  bindFolderRules();
   $('#set-language').addEventListener('change', (e) => setLanguage(e.target.value));
   $('#btn-theme-folder').addEventListener('click', () => api.openThemes());
   $('#btn-theme-agent').addEventListener('click', async () => {
@@ -2024,6 +2263,41 @@ function bindSettings() {
   });
   $('#set-cursor').addEventListener('change', (e) => { setConfig({ cursorStyle: e.target.value }); applyTermOption('cursorStyle', e.target.value); });
   $('#set-shell').addEventListener('change', (e) => setConfig({ shell: e.target.value }));
+  // A tab's reset asks first; the rows' own handlers then apply each default, as if the user had set it.
+  const confirmReset = async (tab) => {
+    const ok = await gvDialog({
+      title: t('set.reset.title', { tab: $(`#set-tab-${tab}`).textContent.trim() }),
+      body: esc(t(`set.reset.${tab}`)),
+      buttons: [{ label: t('set.reset.ok'), kind: 'danger primary', value: true }, { label: t('gv.cancel'), value: null }],
+    });
+    $(ok ? `#set-tab-${tab}` : `#set-reset-${tab}`).focus(); // after a reset the button turns off under the pointer
+    return ok;
+  };
+  const setControl = (sel, prop, value) => {
+    const el = $(sel);
+    el[prop] = value;
+    el.dispatchEvent(new Event('input'));
+    el.dispatchEvent(new Event('change'));
+  };
+  $('#set-reset-terminal').addEventListener('click', async () => {
+    if (!await confirmReset('terminal')) return;
+    const d = state.defaults;
+    applyFont(d.fontFamily);
+    setControl('#set-font-size', 'value', d.fontSize);
+    setControl('#set-cursor', 'value', d.cursorStyle);
+    setControl('#set-shell', 'value', d.shell);
+    setControl('#set-pretty-prompt', 'checked', d.prettyPrompt);
+  });
+  $('#set-reset-appearance').addEventListener('click', async () => {
+    if (!await confirmReset('appearance')) return;
+    const d = state.defaults;
+    selectTheme(d.theme);
+    setControl('#set-opacity', 'value', d.opacity);
+    setControl('#set-material', 'value', d.material);
+    setControl('#set-bg-dim', 'value', d.bgImageDim);
+    setControl('#set-bg-blur', 'value', d.bgImageBlur);
+    selectBackground(d.background);
+  });
   $('#agent-cards').addEventListener('click', (e) => {
     const card = e.target.closest('[data-agent]');
     if (!card) return;
@@ -2041,6 +2315,11 @@ function bindSettings() {
     if (e.target.id === 'set-oc-theme') { setConfig({ opencodeTernTheme: e.target.checked }); renderAgentSettings(); }
   });
   $('#set-editor').addEventListener('change', (e) => setConfig({ editorCommand: e.target.value.trim() || 'code' }));
+  $('#set-editor-pick').addEventListener('change', (e) => {
+    setConfig({ editor: e.target.value });
+    $('#set-editor').hidden = e.target.value !== 'custom';
+    if (e.target.value === 'custom') $('#set-editor').focus();
+  });
   $('#set-depth').addEventListener('change', async (e) => {
     await setConfig({ scanDepth: Math.min(5, Math.max(1, Number(e.target.value) || 2)) });
     rescan();
@@ -2121,7 +2400,7 @@ function bindResizer() {
 
 async function init() {
   let customThemes;
-  [state.config, state.appInfo, customThemes] = await Promise.all([api.getConfig(), api.appInfo(), api.listThemes()]);
+  [state.config, state.defaults, state.appInfo, customThemes] = await Promise.all([api.getConfig(), api.getDefaults(), api.appInfo(), api.listThemes()]);
   setCustomThemes(customThemes);
   await Promise.all(['400', '700'].map((w) => document.fonts.load(`${w} 16px Hack`).catch(() => {})));
   window.LANG = state.config.language === 'en' ? 'en' : 'de';
@@ -2155,7 +2434,7 @@ async function init() {
   $('#btn-wt-view').addEventListener('click', () => hereDir() && openRepoView('worktrees', hereDir()));
 
   renderAgentUI();
-  renderTabs();
+  applyFolderRules();
   updateTopbar();
   await rescan();
 }

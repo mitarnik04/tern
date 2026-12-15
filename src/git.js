@@ -354,7 +354,9 @@ function gvDialog({ title, body = '', list = null, buttons, form = '' }) {
       const btn = e.target.closest('[data-i]');
       if (btn) finish(Number(btn.dataset.i));
     });
-    (ov.querySelector('input[type="text"]') || ov.querySelector('.scope-btn.primary') || ov.querySelector('.scope-btn'))?.focus();
+    // a destructive choice never starts focused, so a stray Enter or Space cannot confirm it
+    const safe = buttons.some((b) => /danger/.test(b.kind || '')) && ov.querySelector('.scope-btn:not(.danger)');
+    (ov.querySelector('input[type="text"]') || safe || ov.querySelector('.scope-btn.primary') || ov.querySelector('.scope-btn'))?.focus();
   });
 }
 
@@ -1230,7 +1232,7 @@ class WorktreesView extends ViewBase {
           <div class="wv-actions">
             ${w.missing || w.prunable ? '' : `
               <button class="icon-btn" data-act="shell" title="${esc(t('wv.shell'))}">${icon('terminal')}</button>
-              <button class="icon-btn" data-act="agent" title="${esc(t('wv.agent', { agent: agentName() }))}">${icon('spark')}</button>
+              <button class="icon-btn" data-act="agent" title="${esc(t('wv.agent', { agent: agentName() }))}">${icon(kindIcon(defaultAgent()))}</button>
               <button class="icon-btn" data-act="explorer" title="${esc(t('wv.explorer'))}">${icon('folder')}</button>`}
             ${w.main ? '' : `<button class="icon-btn danger" data-act="delete" title="${esc(t('wv.delete'))}">${icon('trash')}</button>`}
           </div>

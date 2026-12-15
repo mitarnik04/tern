@@ -61,7 +61,8 @@ const DEFAULT_CONFIG = {
   opencodeCommand: 'opencode',
   opencodeArgs: '',
   opencodeTernTheme: true, // start OpenCode with the theme "tern", made from the active Tern theme
-  editorCommand: 'code',
+  editorCommand: 'code',  // the user's own command, when editor is 'custom'
+  sessionFolders: [],    // sidebar folders defined in the settings: { id, name, kinds, project, pinned }
   autoFetch: true,       // git fetch every 3 minutes in the repositories open in tabs, as VS Code's git.autofetch
   scanDepth: 2,
   listAllSubfolders: true,
@@ -96,6 +97,8 @@ if (!config.fontSizeV2) {
   if (config.fontSize === 14) config.fontSize = 16;
   config.fontSizeV2 = true;
 }
+// The editor became a choice; a command other than the old default was the user's own.
+if (!config.editor) config.editor = config.editorCommand && config.editorCommand !== 'code' ? 'custom' : 'vscode';
 // The on/off Windows notification setting became three states.
 if ('desktopNotify' in config) {
   config.notifications = config.desktopNotify ? 'windows' : 'app';
@@ -666,6 +669,7 @@ ipcMain.handle('projects:scan', async () => ({ roots: await Promise.all(config.r
 // ---------------------------------------------------------------- misc IPC
 
 ipcMain.handle('config:get', () => { cleanRecent(); return config; });
+ipcMain.handle('config:defaults', () => DEFAULT_CONFIG);
 ipcMain.handle('config:set', (_e, patch) => {
   config = { ...config, ...patch };
   saveConfig();
@@ -796,10 +800,55 @@ app.on('will-quit', () => themesWatch?.close());
 ipcMain.on('open:external', (_e, url) => {
   if (/^https?:\/\//i.test(url)) shell.openExternal(url);
 });
-ipcMain.on('open:editor', (_e, dir) => {
-  const child = spawn(config.editorCommand || 'code', [`"${dir}"`], {
-    shell: true, detached: true, stdio: 'ignore', windowsHide: true,
-  });
+// Editors "Open in editor" knows. Each finds its own program, so none has to be on the PATH; all of
+// them open a folder given as the only argument.
+const onPath = async (name) => {
+  for (const dir of (process.env.PATH || '').split(';').filter(Boolean)) {
+    for (const ext of ['.exe', '.cmd', '.bat']) {
+      const file = path.join(dir, name + ext);
+      if (await fs.promises.access(file).then(() => true, () => false)) return file;
+    }
+  }
+  return null;
+};
+const firstFile = async (files) => {
+  for (const f of files) if (await fs.promises.access(f).then(() => true, () => false)) return f;
+  return null;
+};
+// JetBrains IDEs: the Toolbox puts them in %LOCALAPPDATA%\Programs\<Name>, the installer in
+// %ProgramFiles%\JetBrains\<Name> <version>; the newest version wins.
+const jetbrains = async (name, exe) => {
+  const parents = [path.join(process.env.LOCALAPPDATA || '', 'Programs'), path.join(process.env.ProgramFiles || '', 'JetBrains')];
+  const dirs = [];
+  for (const p of parents) {
+    const names = await fs.promises.readdir(p).catch(() => []);
+    dirs.push(...names.filter((n) => n.startsWith(name)).sort().reverse().map((n) => path.join(p, n, 'bin', exe)));
+  }
+  return firstFile(dirs);
+};
+const EDITORS = {
+  vscode: async () => await onPath('code') || firstFile([
+    path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Microsoft VS Code', 'Code.exe'),
+    path.join(process.env.ProgramFiles || '', 'Microsoft VS Code', 'Code.exe')]),
+  // Visual Studio is never on the PATH; its installer's vswhere names the newest one and its devenv.exe
+  vs: () => new Promise((resolve) => {
+    const vswhere = path.join(process.env['ProgramFiles(x86)'] || '', 'Microsoft Visual Studio', 'Installer', 'vswhere.exe');
+    execFileOff(vswhere, ['-latest', '-format', 'json', '-utf8'], { windowsHide: true, timeout: 10000 }, (err, stdout) => {
+      let vs = null;
+      try { vs = JSON.parse(stdout)[0]; } catch { /* not installed */ }
+      resolve(err ? null : vs?.productPath || null);
+    });
+  }),
+  webstorm: async () => await onPath('webstorm') || jetbrains('WebStorm', 'webstorm64.exe'),
+};
+ipcMain.on('open:editor', async (_e, dir) => {
+  const editor = config.editor || 'vscode';
+  const file = editor === 'custom' ? null : await EDITORS[editor]?.();
+  if (editor !== 'custom' && !file) return;
+  // a .cmd or .bat, and the user's own command, need cmd.exe; a program starts directly
+  const child = file && /\.exe$/i.test(file)
+    ? spawn(file, [dir], { detached: true, stdio: 'ignore' })
+    : spawn(file ? `"${file}"` : config.editorCommand || 'code', [`"${dir}"`], { shell: true, detached: true, stdio: 'ignore', windowsHide: true });
   child.on('error', () => {});
   child.unref();
 });

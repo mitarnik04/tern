@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld('api', {
 
   // data
   getConfig: () => ipcRenderer.invoke('config:get'),
+  getDefaults: () => ipcRenderer.invoke('config:defaults'),
   setConfig: (patch) => ipcRenderer.invoke('config:set', patch),
   appInfo: () => ipcRenderer.invoke('app:info'),
   scanProjects: () => ipcRenderer.invoke('projects:scan'),

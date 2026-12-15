@@ -158,100 +158,119 @@
 
   <!-- settings -->
   <div id="settings" class="overlay hidden">
-    <div class="settings-box">
-      <div class="settings-head">
-        <h2 data-i18n="set.title"></h2>
-        <button class="icon-btn" id="btn-close-settings" data-icon="x"></button>
-      </div>
-      <div class="settings-body">
-        <label class="row">
-          <span data-i18n="set.language"></span>
-          <select id="set-language">
-            <option value="de">Deutsch</option>
-            <option value="en">English</option>
-          </select>
-        </label>
-
-        <h3 data-i18n="set.theme"></h3>
-        <div id="theme-grid"></div>
-        <div class="theme-own">
-          <p class="muted small" id="theme-own-hint"></p>
-          <div class="theme-own-actions">
-            <button class="ghost-btn" id="btn-theme-agent"></button>
-            <button class="ghost-btn" id="btn-theme-folder"><span data-icon="folder"></span><span data-i18n="set.themes.folder"></span></button>
-          </div>
+    <div class="settings-box" role="dialog" aria-modal="true" aria-labelledby="set-title">
+      <!-- one tab per topic, so each setting is found where you would look for it -->
+      <nav class="settings-nav" role="tablist" aria-orientation="vertical" aria-labelledby="set-title">
+        <h2 id="set-title" data-i18n="set.title"></h2>
+        <button class="set-tab" role="tab" id="set-tab-general" data-tab="general" aria-controls="set-panel-general"><span data-icon="settings"></span><span data-i18n="set.tab.general"></span></button>
+        <button class="set-tab" role="tab" id="set-tab-appearance" data-tab="appearance" aria-controls="set-panel-appearance"><span data-icon="palette"></span><span data-i18n="set.tab.appearance"></span></button>
+        <button class="set-tab" role="tab" id="set-tab-terminal" data-tab="terminal" aria-controls="set-panel-terminal"><span data-icon="terminal"></span><span data-i18n="set.terminal"></span></button>
+        <button class="set-tab" role="tab" id="set-tab-agents" data-tab="agents" aria-controls="set-panel-agents"><span data-icon="bot"></span><span data-i18n="set.agents"></span></button>
+        <button class="set-tab" role="tab" id="set-tab-sessions" data-tab="sessions" aria-controls="set-panel-sessions"><span data-icon="sidebar"></span><span data-i18n="set.tab.sessions"></span></button>
+        <button class="set-tab" role="tab" id="set-tab-projects" data-tab="projects" aria-controls="set-panel-projects"><span data-icon="project"></span><span data-i18n="set.tab.projects"></span></button>
+      </nav>
+      <div class="settings-main">
+        <div class="settings-head">
+          <h2 id="set-panel-title"></h2>
+          <button class="icon-btn" id="btn-close-settings" data-icon="x" data-i18n-title="set.close"></button>
         </div>
-
-        <h3 data-i18n="set.window"></h3>
-        <label class="row">
-          <span data-i18n="set.opacity"></span>
-          <span class="row-control"><input type="range" id="set-opacity" min="0.2" max="1" step="0.01"><output id="out-opacity"></output></span>
-        </label>
-        <label class="row">
-          <span data-i18n="set.material"></span>
-          <select id="set-material">
-            <option value="acrylic" data-i18n="set.material.acrylic"></option>
-            <option value="mica" data-i18n="set.material.mica"></option>
-            <option value="tabbed" data-i18n="set.material.tabbed"></option>
-            <option value="none" data-i18n="set.material.none"></option>
-          </select>
-        </label>
-
-        <h3 data-i18n="set.background"></h3>
-        <div id="bg-options" class="chips"></div>
-        <div id="bg-image-settings" class="hidden">
-          <label class="row">
-            <span data-i18n="set.bg.image"></span>
-            <span class="row-control"><span id="bg-image-name" class="muted small"></span><button class="ghost-btn" id="btn-pick-image" data-i18n="set.bg.pick"></button></span>
-          </label>
-          <label class="row">
-            <span data-i18n="set.bg.dim"></span>
-            <span class="row-control"><input type="range" id="set-bg-dim" min="0" max="0.9" step="0.01"><output id="out-bg-dim"></output></span>
-          </label>
-          <label class="row">
-            <span data-i18n="set.bg.blur"></span>
-            <span class="row-control"><input type="range" id="set-bg-blur" min="0" max="30" step="1"><output id="out-bg-blur"></output></span>
-          </label>
+        <div class="settings-body">
+          <section class="set-panel" id="set-panel-general" data-panel="general" role="tabpanel" aria-labelledby="set-tab-general" hidden>
+            <label class="row">
+              <span data-i18n="set.language"></span>
+              <select id="set-language">
+                <option value="de">Deutsch</option>
+                <option value="en">English</option>
+              </select>
+            </label>
+            <div class="row"><label for="set-editor-pick"><span data-i18n="set.editor"></span><span class="row-desc" data-i18n="set.editor.desc"></span></label><span class="editor-pick"><select id="set-editor-pick"></select><input type="text" id="set-editor" spellcheck="false" data-i18n-placeholder="set.editor.ownHint" data-i18n-title="set.editor.ownHint" hidden></span></div>
+            <h3 data-i18n="set.git"></h3>
+            <label class="row"><span><span data-i18n="set.autoFetch"></span><span class="row-desc" data-i18n="set.autoFetch.desc"></span></span><input type="checkbox" id="set-auto-fetch"></label>
+          </section>
+          <section class="set-panel" id="set-panel-appearance" data-panel="appearance" role="tabpanel" aria-labelledby="set-tab-appearance" hidden>
+            <h3 data-i18n="set.theme"></h3>
+            <div id="theme-grid"></div>
+            <div class="theme-own">
+              <p class="muted small set-intro" id="theme-own-hint"></p>
+              <div class="theme-own-actions">
+                <button class="ghost-btn" id="btn-theme-agent"></button>
+                <button class="ghost-btn" id="btn-theme-folder"><span data-icon="folder"></span><span data-i18n="set.themes.folder"></span></button>
+              </div>
+            </div>
+            <h3 data-i18n="set.window"></h3>
+            <label class="row">
+              <span data-i18n="set.opacity"></span>
+              <span class="row-control"><input type="range" id="set-opacity" min="0.2" max="1" step="0.01"><output id="out-opacity"></output></span>
+            </label>
+            <label class="row">
+              <span data-i18n="set.material"></span>
+              <select id="set-material">
+                <option value="acrylic" data-i18n="set.material.acrylic"></option>
+                <option value="mica" data-i18n="set.material.mica"></option>
+                <option value="tabbed" data-i18n="set.material.tabbed"></option>
+                <option value="none" data-i18n="set.material.none"></option>
+              </select>
+            </label>
+            <h3 data-i18n="set.background"></h3>
+            <div id="bg-options" class="chips"></div>
+            <div id="bg-image-settings" class="hidden">
+              <label class="row">
+                <span data-i18n="set.bg.image"></span>
+                <span class="row-control"><span id="bg-image-name" class="muted small"></span><button class="ghost-btn" id="btn-pick-image" data-i18n="set.bg.pick"></button></span>
+              </label>
+              <label class="row">
+                <span data-i18n="set.bg.dim"></span>
+                <span class="row-control"><input type="range" id="set-bg-dim" min="0" max="0.9" step="0.01"><output id="out-bg-dim"></output></span>
+              </label>
+              <label class="row">
+                <span data-i18n="set.bg.blur"></span>
+                <span class="row-control"><input type="range" id="set-bg-blur" min="0" max="30" step="1"><output id="out-bg-blur"></output></span>
+              </label>
+            </div>
+            <button class="ghost-btn set-reset" id="set-reset-appearance"><span data-icon="undo"></span><span data-i18n="set.reset"></span></button>
+          </section>
+          <section class="set-panel" id="set-panel-terminal" data-panel="terminal" role="tabpanel" aria-labelledby="set-tab-terminal" hidden>
+            <label class="row">
+              <span data-i18n="set.font"></span>
+              <!-- a select like the other rows; "Other font …" swaps in the text field for any installed font -->
+              <select id="set-font-pick"></select>
+              <input type="text" id="set-font" class="hidden" spellcheck="false" data-i18n-placeholder="set.font.ph">
+            </label>
+            <label class="row"><span data-i18n="set.fontSize"></span><input type="number" id="set-font-size" min="9" max="28"></label>
+            <label class="row">
+              <span data-i18n="set.cursor"></span>
+              <select id="set-cursor"><option value="bar" data-i18n="set.cursor.bar"></option><option value="block" data-i18n="set.cursor.block"></option><option value="underline" data-i18n="set.cursor.underline"></option></select>
+            </label>
+            <label class="row">
+              <span data-i18n="set.shell"></span>
+              <select id="set-shell">
+                <option value="powershell">Windows PowerShell</option>
+                <option value="pwsh">PowerShell 7 (pwsh)</option>
+                <option value="cmd" data-i18n="set.shell.cmd"></option>
+              </select>
+            </label>
+            <label class="row"><span><span data-i18n="set.pretty"></span><span class="row-desc" data-i18n="set.pretty.desc"></span></span><input type="checkbox" id="set-pretty-prompt"></label>
+            <button class="ghost-btn set-reset" id="set-reset-terminal"><span data-icon="undo"></span><span data-i18n="set.reset"></span></button>
+          </section>
+          <section class="set-panel" id="set-panel-agents" data-panel="agents" role="tabpanel" aria-labelledby="set-tab-agents" hidden>
+            <p class="muted small set-intro" data-i18n="set.agents.hint"></p>
+            <div id="agent-cards" class="agent-cards"></div>
+            <label class="row" id="row-default-agent"><span data-i18n="set.defaultAgent"></span><select id="set-default-agent"></select></label>
+            <div id="agent-settings"></div>
+            <div id="agent-tips"></div>
+          </section>
+          <section class="set-panel" id="set-panel-sessions" data-panel="sessions" role="tabpanel" aria-labelledby="set-tab-sessions" hidden>
+            <label class="row"><span><span data-i18n="set.notify"></span><span class="row-desc" data-i18n="set.notify.desc"></span></span><select id="set-notifications"><option value="app" data-i18n="set.notify.app"></option><option value="windows" data-i18n="set.notify.windows"></option><option value="off" data-i18n="set.notify.off"></option></select></label>
+            <h3 id="set-session-folders" data-i18n="set.sessionFolders"></h3>
+            <div id="folder-rules"></div>
+          </section>
+          <section class="set-panel" id="set-panel-projects" data-panel="projects" role="tabpanel" aria-labelledby="set-tab-projects" hidden>
+            <p class="muted small set-intro" data-i18n="set.projects.hint"></p>
+            <label class="row"><span><span data-i18n="set.depth"></span><span class="row-desc" data-i18n="set.depth.desc"></span></span><input type="number" id="set-depth" min="1" max="5"></label>
+            <label class="row"><span><span data-i18n="set.allSub"></span><span class="row-desc" data-i18n="set.allSub.desc"></span></span><input type="checkbox" id="set-all-subfolders"></label>
+            <div id="roots-list"></div>
+          </section>
         </div>
-
-        <h3 data-i18n="set.terminal"></h3>
-        <label class="row">
-          <span data-i18n="set.font"></span>
-          <!-- a select like the other rows; "Other font …" swaps in the text field for any installed font -->
-          <select id="set-font-pick"></select>
-          <input type="text" id="set-font" class="hidden" spellcheck="false" data-i18n-placeholder="set.font.ph">
-        </label>
-        <label class="row"><span data-i18n="set.fontSize"></span><input type="number" id="set-font-size" min="9" max="28"></label>
-        <label class="row">
-          <span data-i18n="set.cursor"></span>
-          <select id="set-cursor"><option value="bar" data-i18n="set.cursor.bar"></option><option value="block" data-i18n="set.cursor.block"></option><option value="underline" data-i18n="set.cursor.underline"></option></select>
-        </label>
-        <label class="row">
-          <span data-i18n="set.shell"></span>
-          <select id="set-shell">
-            <option value="powershell">Windows PowerShell</option>
-            <option value="pwsh">PowerShell 7 (pwsh)</option>
-            <option value="cmd" data-i18n="set.shell.cmd"></option>
-          </select>
-        </label>
-        <label class="row"><span data-i18n="set.pretty"></span><input type="checkbox" id="set-pretty-prompt"></label>
-
-        <h3 data-i18n="set.agents"></h3>
-        <p class="muted small" data-i18n="set.agents.hint"></p>
-        <div id="agent-cards" class="agent-cards"></div>
-        <label class="row" id="row-default-agent"><span data-i18n="set.defaultAgent"></span><select id="set-default-agent"></select></label>
-        <div id="agent-settings"></div>
-
-        <h3 data-i18n="set.sessions"></h3>
-        <label class="row"><span data-i18n="set.notify"></span><select id="set-notifications"><option value="app" data-i18n="set.notify.app"></option><option value="windows" data-i18n="set.notify.windows"></option><option value="off" data-i18n="set.notify.off"></option></select></label>
-        <label class="row"><span data-i18n="set.autoFetch"></span><input type="checkbox" id="set-auto-fetch"></label>
-        <label class="row"><span><span data-i18n="set.editor"></span><span class="info-tip" data-icon="info" data-i18n-title="set.editor.info"></span></span><input type="text" id="set-editor" spellcheck="false"></label>
-
-        <h3 data-i18n="set.pins"></h3>
-        <label class="row"><span data-i18n="set.depth"></span><input type="number" id="set-depth" min="1" max="5"></label>
-        <label class="row"><span data-i18n="set.allSub"></span><input type="checkbox" id="set-all-subfolders"></label>
-        <div id="roots-list"></div>
-        <div id="agent-tips"></div>
       </div>
     </div>
   </div>
