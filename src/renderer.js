@@ -85,6 +85,7 @@ function applyTheme() {
   root.setProperty('--green', t.ansi[2]);
   root.setProperty('--yellow', t.ansi[3]);
   root.setProperty('--red', t.ansi[1]);
+  root.setProperty('--badge-ink', t.dark ? sidebarBase : '#ffffff');
   // syntax colors in the diff view; the ANSI palette is checked for contrast against bg
   root.setProperty('--syn-kw', t.ansi[5]);
   root.setProperty('--syn-str', t.ansi[3]);
@@ -94,6 +95,7 @@ function applyTheme() {
   applyTermSize();
   root.setProperty('--sidebar-w', state.config.sidebarWidth + 'px');
   document.body.classList.toggle('sidebar-collapsed', !!state.config.sidebarCollapsed);
+  document.body.classList.toggle('no-pulse', state.config.statusPulse === false);
   api.setTitleBarSymbolColor(t.fg, t.dark);
   for (const tab of state.tabs) if (tab.term) tab.term.options.theme = xtermTheme(t);
   applyBackground();
@@ -299,6 +301,8 @@ async function openTab({ cwd, kind = 'shell', agentArgs = '' }) {
     // the terminal's own answers to the console's startup queries go through at once: the console
     // waits for them, and holding them back would delay the shell by seconds
     if (tab.pendingInput && !TERMINAL_REPLY.test(data)) { tab.pendingInput.push(data); return; }
+    // Claude's permission prompt is answered with a key; mouse and focus reports are no answer
+    if (tab.blocked && tab.kind === 'claude' && !TERMINAL_REPLY.test(data) && !MOUSE_REPORT.test(data)) { tab.blocked = false; renderTabs(); }
     if (tab.ptyId) api.writePty(tab.ptyId, data);
   });
   term.onResize(({ cols, rows }) => { if (tab.ptyId) api.resizePty(tab.ptyId, cols, rows); });
@@ -413,6 +417,7 @@ async function shellAfterAgent(tab) {
 
 // Answers xterm sends by itself (device attributes, cursor position, window state, focus, colours).
 const TERMINAL_REPLY = /^(\x1b\[[?>]?[\d;]*[cRtIO]|\x1b\][\d;]+;rgb:[^\x07\x1b]*(\x07|\x1b\\\\))+$/;
+const MOUSE_REPORT = /^(\x1b\[<\d+;\d+;\d+[Mm]|\x1b\[M[\s\S]{3})+$/;
 // Output with something to see, not only escape sequences that set modes or move the cursor.
 const hasVisibleText = (data) => /[^\x00-\x1f]/.test(data
   .replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\\\)/g, '')
@@ -437,7 +442,7 @@ function claudeTitleStatus(tab, title) {
   if (tab.kind !== 'claude') return;
   const glyph = [...title.trim()][0];
   if (glyph === '✳') tab.busy = false;
-  else if (/^[◐◓◑◒]$/.test(glyph || '')) { tab.busy = true; tab.done = false; }
+  else if (/^[◐◓◑◒]$/.test(glyph || '')) { tab.busy = true; tab.done = false; tab.failed = false; }
 }
 
 function cleanTitle(title) {
@@ -610,16 +615,17 @@ function handleAgentEvent(tab, json) {
   try { ev = JSON.parse(json); } catch { return; }
   switch (ev.event) {
     case 'prompt_submit':
-      tab.busy = true; tab.done = false; renderTabs();
+      tab.busy = true; tab.done = false; tab.failed = false; tab.blocked = false; renderTabs();
       break;
     case 'stop':
-      tab.busy = false; tab.done = true; flagAttention(tab, note(tab, 'note.done')); renderTabs();
+      tab.busy = false; tab.done = true; tab.failed = false; tab.blocked = false; flagAttention(tab, note(tab, 'note.done')); renderTabs();
       break;
     case 'stop_failure':
-      tab.busy = false; flagAttention(tab, note(tab, 'note.failed')); renderTabs();
+      tab.busy = false; tab.failed = true; tab.blocked = false; flagAttention(tab, note(tab, 'note.failed')); renderTabs();
       break;
     case 'permission_request':
-      flagAttention(tab, note(tab, 'note.permission'));
+      // stays until answered (a key in this tab, see onData), not only until looked at, as with OpenCode
+      tab.blocked = true; flagAttention(tab, note(tab, 'note.permission')); renderTabs();
       break;
     case 'idle_prompt':
       flagAttention(tab, note(tab, 'note.waiting'));
@@ -663,6 +669,7 @@ function handleOsc7501(tab, data) {
   tab.blocked = st === 'blocked';
   if (finished) tab.done = true;
   else if (st !== 'idle') tab.done = false;
+  if (st !== 'idle') tab.failed = st === 'error';
   if (wasBlocked && !tab.blocked) tab.attention = false; // answered: nothing left to look at
   if (finished) flagAttention(tab, note(tab, 'note.done'));
   else if (st === 'error') flagAttention(tab, note(tab, 'note.failed'));
@@ -1138,15 +1145,44 @@ function dissolveGroup(group) {
   renderTabs();
 }
 
+// A session's state, most urgent first. An open question outranks the spinner: Claude may still be
+// "working" by its title while it waits for a permission.
+function tabState(tab) {
+  if (tab.exited) return 'exited';
+  if (tab.blocked) return 'waiting';
+  if (tab.busy) return 'busy';
+  if (tab.attention) return tab.failed ? 'failed' : tab.done ? 'unseen' : 'waiting';
+  if (tab.done) return state.config.doneSeenMark === false ? '' : 'done';
+  return tab.activity ? 'output' : '';
+}
+
+// Two styles (setting statusStyle) for the marks that are news: filled badges ("plates", the default) or
+// line icons ("lines"). Either way the shapes and glyphs (! ✕ ✓) tell them apart without their colors;
+// looking turns "unseen" into the plain check.
+const BADGE_GLYPHS = {
+  waiting: '<path d="M12 6.8v5.8"/><circle class="ink" cx="12" cy="17" r="1.75"/>',
+  failed: '<path d="M15.5 8.5l-7 7M8.5 8.5l7 7"/>',
+  unseen: '<path d="M17 8.6l-6.6 6.8L7 12"/>',
+};
+const LINE_ICONS = { waiting: 'alert-circle', failed: 'alert-triangle', unseen: 'check-dot' };
+
+function statusMark(st, style = state.config.statusStyle) {
+  if (!st) return '';
+  const title = t('tab.st.' + st);
+  if (BADGE_GLYPHS[st]) {
+    if (style === 'lines') return `<span class="st ${st}" title="${title}">${icon(LINE_ICONS[st])}</span>`;
+    return `<span class="st plate ${st}" title="${title}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle class="disc" cx="12" cy="12" r="11"/>${BADGE_GLYPHS[st]}</svg></span>`;
+  }
+  if (st === 'busy') return `<span class="st busy" title="${title}"><span class="spinner"></span></span>`;
+  if (st === 'output') return `<span class="st activity" title="${title}"></span>`;
+  return `<span class="st ${st}" title="${title}">${icon(st === 'exited' ? 'x' : 'check')}</span>`;
+}
+
 function tabRow(tab, index) {
   // the avatar says what kind of session it is; the trailing mark says its state, on the open tab only if wanted
   const quiet = tab.id === state.activeId && state.config.activeTabStatus === false;
-  const mark = tab.exited ? `<span class="st exited" title="${t('tab.st.exited')}">${icon('x')}</span>`
-    : quiet ? ''
-    : tab.busy ? `<span class="st busy" title="${t('tab.st.busy')}"><span class="spinner"></span></span>`
-      : tab.attention || tab.blocked ? `<span class="st attention" title="${t('tab.st.waiting')}"></span>`
-        : tab.done ? `<span class="st done" title="${t('tab.st.done')}">${icon('check')}</span>`
-          : tab.activity ? `<span class="st activity" title="${t('tab.st.output')}"></span>` : '';
+  const st = tabState(tab);
+  const mark = quiet && st !== 'exited' ? '' : statusMark(st);
   const sub = `<span dir="ltr">${esc(prettyPath(tab.cwd))}</span>`;
   const color = tabColor(tab.color);
   return `
@@ -1172,15 +1208,16 @@ function renderTabs() {
   } else {
     list.innerHTML = state.layout.map((e) => {
       if (e.type === 'tab') return tabRow(tabById(e.id), order.indexOf(e.id));
-      const busy = e.tabs.some((id) => tabById(id)?.busy);
-      const waiting = e.tabs.some((id) => tabById(id)?.attention || tabById(id)?.blocked);
+      // a collapsed folder shows the most urgent mark of its sessions
+      const states = e.collapsed ? e.tabs.map((id) => tabById(id)).filter(Boolean).map(tabState) : [];
+      const top = ['waiting', 'failed', 'unseen', 'busy'].find((s) => states.includes(s));
       return `
         <li class="sgroup ${e.collapsed ? 'collapsed' : ''}" data-gid="${e.id}">
           <div class="sgroup-head" data-gid="${e.id}" draggable="true">
             <span class="sgroup-chevron">${icon('chevron')}</span>
             <span class="sgroup-name">${esc(e.name)}</span>
             ${e.pinned ? `<span class="sgroup-pin" title="${esc(t('tab.pinnedBottom'))}">${icon('to-bottom')}</span>` : ''}
-            <span class="sgroup-count">${e.collapsed && waiting ? '<span class="st attention"></span>' : e.collapsed && busy ? '<span class="spinner"></span>' : e.tabs.length}</span>
+            <span class="sgroup-count">${top ? statusMark(top) : e.tabs.length}</span>
           </div>
           <ul class="sgroup-body">
             ${e.tabs.length ? e.tabs.map((id) => tabRow(tabById(id), order.indexOf(id))).join('') : `<li class="sgroup-empty">${t('tab.dropHere')}</li>`}
@@ -2161,6 +2198,16 @@ function renderEditorPick() {
   pick.value = state.config.editor;
 }
 
+// the two mark styles side by side, each previewed with its real marks on the sidebar's background
+function renderStatusStyles() {
+  const current = state.config.statusStyle === 'lines' ? 'lines' : 'plates';
+  $('#set-status-style').innerHTML = ['plates', 'lines'].map((s) => `
+    <button type="button" class="mark-style ${s === current ? 'selected' : ''}" data-style="${s}" aria-pressed="${s === current}">
+      <span class="ms-preview">${['waiting', 'failed', 'unseen', 'done'].map((st) => statusMark(st, s)).join('')}</span>
+      <span class="ms-name">${t('set.statusStyle.' + s)}</span>
+    </button>`).join('');
+}
+
 function openSettings(tab) {
   const c = state.config;
   $('#set-language').value = window.LANG;
@@ -2184,6 +2231,9 @@ function openSettings(tab) {
   $('#set-auto-fetch').checked = c.autoFetch;
   $('#set-notifications').value = c.notifications;
   $('#set-active-status').checked = c.activeTabStatus !== false;
+  $('#set-done-seen-mark').checked = c.doneSeenMark !== false;
+  $('#set-status-pulse').checked = c.statusPulse !== false;
+  renderStatusStyles();
   renderFolderRules();
   showSettingsTab(typeof tab === 'string' ? tab : settingsTab); // a click handler passes its event
   $('#settings').classList.remove('hidden');
@@ -2388,6 +2438,18 @@ function bindSettings() {
   $('#set-auto-fetch').addEventListener('change', (e) => setConfig({ autoFetch: e.target.checked }));
   $('#set-notifications').addEventListener('change', (e) => setConfig({ notifications: e.target.value }));
   $('#set-active-status').addEventListener('change', (e) => { setConfig({ activeTabStatus: e.target.checked }); renderTabs(); });
+  $('#set-done-seen-mark').addEventListener('change', (e) => { setConfig({ doneSeenMark: e.target.checked }); renderTabs(); });
+  $('#set-status-style').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-style]');
+    if (!btn) return;
+    setConfig({ statusStyle: btn.dataset.style });
+    renderStatusStyles();
+    renderTabs();
+  });
+  $('#set-status-pulse').addEventListener('change', (e) => {
+    setConfig({ statusPulse: e.target.checked });
+    document.body.classList.toggle('no-pulse', !e.target.checked);
+  });
   $('#set-all-subfolders').addEventListener('change', async (e) => {
     await setConfig({ listAllSubfolders: e.target.checked });
     rescan();

@@ -55,6 +55,9 @@ const DEFAULT_CONFIG = {
   language: 'en',        // en | de
   notifications: 'app',  // app: cards inside Tern | windows: also Windows notifications + taskbar flash | off
   activeTabStatus: true, // the status mark (working, done, needs input) on the tab that is open, not only the others
+  statusStyle: 'plates', // marks for news in the session list: plates (filled badges) | lines
+  doneSeenMark: true,    // the check mark on a finished session you have already looked at
+  statusPulse: true,     // the "needs you" badge pulses twice when it appears
   agents: ['claude'],    // coding agents that can be started: claude, opencode
   defaultAgent: 'claude', // the one a plain click starts
   claudeCommand: 'claude',
