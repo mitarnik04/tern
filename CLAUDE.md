@@ -33,9 +33,9 @@ implement and check it for the other agent too, or state clearly why it cannot w
 
 | Concern | Claude Code | OpenCode |
 |---|---|---|
-| Status (working / done / needs permission) | hooks passed with `claude --settings` (`claudeStatusArgs` in `main.js`), plus the title glyph (`◐◑` working, `✳` waiting) for interrupts, which run no hook | plugin `shell/opencode-plugin.js`, passed via `OPENCODE_CONFIG_CONTENT` |
-| Event format | OSC 777 `notify;tern;{"v":1,"agent":…,"event":…}`, read by `handleAgentEvent` | same |
-| Colors | ANSI palette of the Tern theme (user picks "Dark mode (ANSI colors only)") | generated theme `tern` (`writeOpencodeTheme`) |
+| Status (working / done / needs permission) | hooks passed with `claude --settings` (`claudeStatusArgs` in `main.js`), plus the title glyph (`◐◑` working, `✳` waiting) for interrupts, which run no hook | OpenCode 2 reports it itself over OSC 7501 (`handleOsc7501`); `agentEnv` turns on the experiment `terminal-results` (done / failed) via `OPENCODE_CLI_CONFIG_CONTENT`. OpenCode 1 is not supported |
+| Event format | OSC 777 `notify;tern;{"v":1,"agent":…,"event":…}`, read by `handleAgentEvent` | OSC 7501 root record (no `id`); 2.5 sends working / blocked / idle, so working → idle counts as done |
+| Colors | ANSI palette of the Tern theme (user picks "Dark mode (ANSI colors only)") | generated theme `tern` (`writeOpencodeTheme`), selected as `theme.name` in `OPENCODE_CLI_CONFIG_CONTENT` |
 | Copy | OSC 52 from the agent's own selection (both take over the mouse) | same |
 
 Nothing is installed into the agents' own configuration; Tern only passes things to the sessions it starts.

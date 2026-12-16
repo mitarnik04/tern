@@ -362,19 +362,23 @@ const prCache = new Map();
 const PR_TTL = 60000;
 
 async function prInfo(dir) {
-  // the branch's remote branch if it tracks one (its name may differ), else the same name on origin
-  const [head, up] = await Promise.all([
+  // The pull request's source is where the branch is pushed to (@{push}), not its upstream: a branch made from
+  // origin/dev (git worktree add -b feat … origin/dev) tracks dev and would show dev's pull request. When git
+  // cannot tell (that same case), the same name on the upstream's remote, else on origin.
+  const [head, push, up] = await Promise.all([
     git(dir, ['symbolic-ref', '--short', '-q', 'HEAD']),
+    git(dir, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{push}']),
     git(dir, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}']),
   ]);
   if (!head.ok) return null; // detached
   const branch = head.out.trim();
   let remote = 'origin';
   let remoteBranch = branch;
-  if (up.ok && up.out.includes('/')) {
+  const target = (push.ok ? push : up).out.trim();
+  if ((push.ok || up.ok) && target.includes('/')) {
     const remotes = (await git(dir, ['remote'])).out.split('\n').filter(Boolean);
-    const name = remotes.sort((a, b) => b.length - a.length).find((x) => up.out.trim().startsWith(`${x}/`));
-    if (name) { remote = name; remoteBranch = up.out.trim().slice(name.length + 1); }
+    const name = remotes.sort((a, b) => b.length - a.length).find((x) => target.startsWith(`${x}/`));
+    if (name) { remote = name; if (push.ok) remoteBranch = target.slice(name.length + 1); }
   }
   const url = await git(dir, ['remote', 'get-url', remote]);
   const r = url.ok && parseRemote(url.out.trim());

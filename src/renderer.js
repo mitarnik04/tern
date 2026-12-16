@@ -322,6 +322,7 @@ async function openTab({ cwd, kind = 'shell', agentArgs = '' }) {
     return true;
   });
   term.parser.registerOscHandler(99, (data) => { handleOsc99(tab, data); return true; });
+  term.parser.registerOscHandler(7501, (data) => { handleOsc7501(tab, data); return true; });
   // OSC 52 (set clipboard): Claude Code and OpenCode handle the mouse themselves, select text on their own
   // and copy it this way. Only writing is allowed; a request to read the clipboard ('?') gets no answer.
   term.parser.registerOscHandler(52, (data) => {
@@ -557,6 +558,7 @@ function handleOsc9(tab, data) {
     return true;
   }
   if (data.startsWith('4;')) {                     // progress: 4;state;percent
+    if (tab.native !== undefined) return true;     // OSC 7501 reports the status
     const st = data.split(';')[1];
     const busy = st === '1' || st === '3';
     if (tab.busy && !busy) { tab.done = true; flagAttention(tab, t('note.done')); }
@@ -576,6 +578,8 @@ function handleOsc133(tab, data) {
     tab.lastBlock.status = code === undefined || code === '0' ? 'ok' : 'fail';
     tab.lastBlock.el?.classList.add(tab.lastBlock.status);
   } else if (kind === 'A') {
+    // a new prompt: the program that reported over OSC 7501 is gone, and with it working and blocked
+    if (tab.native !== undefined && (tab.busy || tab.blocked)) { tab.busy = false; endNativeStatus(tab); renderTabs(); }
     const marker = tab.term.registerMarker(0);
     if (!marker) return;
     const deco = tab.term.registerDecoration({ marker, x: 0, width: tab.term.cols, height: 1, layer: 'bottom' });
@@ -624,6 +628,54 @@ function handleAgentEvent(tab, json) {
   }
 }
 
+// The program status protocol (OSC 7501, superlogical.com/rex/docs/build/program-status): OpenCode 2 reports
+// its state this way, done and failed only with "terminal-results" on (main.js turns it on). Its root record
+// (no id) sums up all its sessions and drives the tab. Once a report has come, OSC 9;4 and OSC 99 no
+// longer change the status, so nothing is shown or notified twice. A Claude tab keeps its hooks and title glyph.
+// "blocked" is kept apart from tab.attention: that one is skipped for the tab you look at and cleared by
+// focusing it, while an open question must stay visible until it is answered.
+const STATUS_STATES = new Set(['idle', 'working', 'done', 'blocked', 'error', 'clear']);
+
+function handleOsc7501(tab, data) {
+  if (tab.kind === 'claude') return;
+  if (data.trim() === '?') { // feature detection
+    if (tab.ptyId) api.writePty(tab.ptyId, '\x1b]7501;?\x1b\\');
+    return;
+  }
+  if (data.length > 4088) return; // the whole sequence is at most 4096 bytes
+  const pairs = {};
+  for (const pair of data.replace(/\s/g, '').split(':')) {
+    const m = pair.match(/^([a-z]{1,16})=([A-Za-z0-9_.,+/=-]*)$/);
+    if (m) pairs[m[1]] = m[2]; // malformed pairs are skipped, the last one of a key wins
+  }
+  const st = pairs.state;
+  if (!STATUS_STATES.has(st) || pairs.id !== undefined) return;
+  const kind = st === 'blocked' && ['permission', 'question', 'auth'].includes(pairs.kind) ? pairs.kind : '';
+  const key = st === 'blocked' ? `blocked:${kind}` : st;
+  if (tab.native === key) return; // notify on a change only
+  const wasBlocked = tab.blocked;
+  // OpenCode 2.5 reports no "done" yet ("terminal-results" is newer), and even with it a session you are looking at
+  // goes from working straight to idle: a turn that ends in idle counts as done. An interrupt does too; OpenCode
+  // reports it the same way. idle after done keeps the check mark, as for Claude.
+  const finished = st === 'done' || (st === 'idle' && tab.native === 'working');
+  tab.native = key;
+  tab.busy = st === 'working';
+  tab.blocked = st === 'blocked';
+  if (finished) tab.done = true;
+  else if (st !== 'idle') tab.done = false;
+  if (wasBlocked && !tab.blocked) tab.attention = false; // answered: nothing left to look at
+  if (finished) flagAttention(tab, note(tab, 'note.done'));
+  else if (st === 'error') flagAttention(tab, note(tab, 'note.failed'));
+  else if (st === 'blocked') flagAttention(tab, note(tab, kind === 'permission' ? 'note.permission' : 'note.waiting'));
+  renderTabs();
+}
+
+// working and blocked end with the program; done and error stay, as the protocol has it
+function endNativeStatus(tab) {
+  tab.native = undefined;
+  tab.blocked = false;
+}
+
 // Notification text for a session; shells have no agent name to put in.
 function note(tab, key) {
   return isAgent(tab.kind) ? t(key, { agent: agentName(tab.kind) }) : t('note.attention');
@@ -640,6 +692,7 @@ function handleOsc99(tab, data) {
     if (tab.ptyId) api.writePty(tab.ptyId, `\x1b]99;i=${meta.i || ''}:p=?;p=title,body:a=focus\x1b\\`);
     return;
   }
+  if (tab.native !== undefined) return; // OSC 7501 reports the status and notifies
   if (meta.e === '1') {
     try { text = new TextDecoder().decode(Uint8Array.from(atob(text), (c) => c.charCodeAt(0))); } catch { /* not base64 */ }
   }
@@ -693,6 +746,7 @@ api.onPtyExit((ptyId, code) => {
   if (!tab) return;
   ptyToTab.delete(ptyId);
   tab.ptyId = null;
+  endNativeStatus(tab);
   if (tab.direct && !tab.shellTookOver) { tab.busy = false; renderTabs(); shellAfterAgent(tab); return; }
   tab.pendingInput = null;
   tab.exited = true;
@@ -718,10 +772,12 @@ function setupDrop(tab) {
     e.preventDefault();
     const paths = [...e.dataTransfer.files].map((f) => api.pathForFile(f)).filter(Boolean);
     if (!paths.length) return;
-    tab.term.paste(paths.map((p) => (/\s/.test(p) ? `"${p}"` : p)).join(' '));
+    tab.term.paste(quotePaths(paths));
     tab.term.focus();
   });
 }
+
+const quotePaths = (paths) => paths.map((p) => (/\s/.test(p) ? `"${p}"` : p)).join(' ');
 
 // ================================================================ git
 
@@ -841,6 +897,7 @@ function copySelection(tab) {
 async function pasteInto(tab) {
   const clip = await api.readClipboard();
   if (clip.text) tab.term.paste(clip.text);
+  else if (clip.files?.length) tab.term.paste(quotePaths(clip.files)); // copied in Explorer: their paths
   // An image is read by the agent itself: Claude Code on Windows takes it on Alt+V only, OpenCode on Ctrl+V.
   else if (clip.hasImage && tab.ptyId) api.writePty(tab.ptyId, tab.kind === 'claude' ? '\x1bv' : '\x16');
 }
@@ -1082,10 +1139,12 @@ function dissolveGroup(group) {
 }
 
 function tabRow(tab, index) {
-  // the avatar says what kind of session it is; the trailing mark says its state
+  // the avatar says what kind of session it is; the trailing mark says its state, on the open tab only if wanted
+  const quiet = tab.id === state.activeId && state.config.activeTabStatus === false;
   const mark = tab.exited ? `<span class="st exited" title="${t('tab.st.exited')}">${icon('x')}</span>`
+    : quiet ? ''
     : tab.busy ? `<span class="st busy" title="${t('tab.st.busy')}"><span class="spinner"></span></span>`
-      : tab.attention ? `<span class="st attention" title="${t('tab.st.waiting')}"></span>`
+      : tab.attention || tab.blocked ? `<span class="st attention" title="${t('tab.st.waiting')}"></span>`
         : tab.done ? `<span class="st done" title="${t('tab.st.done')}">${icon('check')}</span>`
           : tab.activity ? `<span class="st activity" title="${t('tab.st.output')}"></span>` : '';
   const sub = `<span dir="ltr">${esc(prettyPath(tab.cwd))}</span>`;
@@ -1114,7 +1173,7 @@ function renderTabs() {
     list.innerHTML = state.layout.map((e) => {
       if (e.type === 'tab') return tabRow(tabById(e.id), order.indexOf(e.id));
       const busy = e.tabs.some((id) => tabById(id)?.busy);
-      const waiting = e.tabs.some((id) => tabById(id)?.attention);
+      const waiting = e.tabs.some((id) => tabById(id)?.attention || tabById(id)?.blocked);
       return `
         <li class="sgroup ${e.collapsed ? 'collapsed' : ''}" data-gid="${e.id}">
           <div class="sgroup-head" data-gid="${e.id}" draggable="true">
@@ -2124,6 +2183,7 @@ function openSettings(tab) {
   refreshResets();
   $('#set-auto-fetch').checked = c.autoFetch;
   $('#set-notifications').value = c.notifications;
+  $('#set-active-status').checked = c.activeTabStatus !== false;
   renderFolderRules();
   showSettingsTab(typeof tab === 'string' ? tab : settingsTab); // a click handler passes its event
   $('#settings').classList.remove('hidden');
@@ -2327,6 +2387,7 @@ function bindSettings() {
   $('#set-pretty-prompt').addEventListener('change', (e) => setConfig({ prettyPrompt: e.target.checked }));
   $('#set-auto-fetch').addEventListener('change', (e) => setConfig({ autoFetch: e.target.checked }));
   $('#set-notifications').addEventListener('change', (e) => setConfig({ notifications: e.target.value }));
+  $('#set-active-status').addEventListener('change', (e) => { setConfig({ activeTabStatus: e.target.checked }); renderTabs(); });
   $('#set-all-subfolders').addEventListener('change', async (e) => {
     await setConfig({ listAllSubfolders: e.target.checked });
     rescan();
@@ -2341,7 +2402,7 @@ function showMenu(x, y, items) {
   const menu = $('#ctxmenu');
   menu.innerHTML = items.map((it, i) => (it === 'sep' ? '<div class="ctx-sep"></div>'
     : it.type === 'colors' ? colorRow(it, i)
-      : `<div class="ctx-item ${it.danger ? 'danger' : ''}" data-i="${i}">${icon(it.icon)}<span>${esc(it.label)}</span></div>`)).join('');
+      : `<div class="ctx-item ${it.danger ? 'danger' : ''} ${it.cls || ''}" data-i="${i}">${it.iconHtml || icon(it.icon)}<span>${esc(it.label)}</span></div>`)).join('');
   menu.classList.remove('hidden');
   const { innerWidth: w, innerHeight: h } = window;
   const r = menu.getBoundingClientRect();

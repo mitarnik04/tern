@@ -21,7 +21,7 @@ You need the agents themselves installed and on your `PATH`:
 
 ```powershell
 npm install -g @anthropic-ai/claude-code   # Claude Code
-npm install -g opencode-ai                 # OpenCode
+npm install -g @opencode/cli               # OpenCode 2
 ```
 
 ## Updates
@@ -39,15 +39,17 @@ The agents picked in the installer are on from the start; **Settings → Agents*
 - Command and extra arguments per agent are configurable, e.g. `--model …`.
 
 Tern shows in the sidebar when a session is working (spinner), done, or needs your attention (yellow dot),
-and notifies you: a card inside Tern, also a Windows notification, or not at all (setting).
+and notifies you: a card inside Tern, also a Windows notification, or not at all (setting). The status shows on
+the open tab too, unless you turn off *Status on the active tab too*.
 
 - **Claude Code:** works without setup. Tern passes the Claude sessions it starts a few hooks for the status
   (`claude --settings`); your Claude settings stay untouched. Pick *Theme: Dark mode (ANSI colors only)* in
   `/config` to have Claude use the colors of your Tern theme.
-- **OpenCode:** works without setup. Tern passes OpenCode a small plugin for the status and an extra theme
-  called `tern`, generated from your Tern theme and selected automatically. A theme picked with `/themes` lasts
-  for that session. To use your own theme (or theme file) every time, turn off *OpenCode uses the Tern theme* in
-  the settings; nothing else in your OpenCode config is touched.
+- **OpenCode** (version 2): works without setup. OpenCode reports its status itself (OSC 7501); Tern turns on
+  its experiment *Terminal result badges* for the sessions it starts, so newer versions also report done and
+  failed. Tern also passes an extra theme called `tern`, generated from your Tern theme and selected
+  automatically. A theme picked in OpenCode lasts for that session. To use your own theme every time, turn off
+  *OpenCode uses the Tern theme* in the settings; nothing else in your OpenCode config is touched.
 
 ## Using Tern
 
@@ -57,7 +59,8 @@ and notifies you: a card inside Tern, also a Windows notification, or not at all
 - **Sessions** shows the open tabs. Double-click a name to rename it; right-click for more.
 - The footer under the terminal shows the git branch, changed files with `+added −deleted` lines, and the
   folder (click it to open Explorer).
-- Drop files on the terminal to paste their paths. An image on the clipboard goes straight to the agent with Ctrl+V.
+- Drop files on the terminal to paste their paths; files copied in Explorer (*Copy* or *Copy as path*) paste as
+  paths with Ctrl+V too. An image on the clipboard goes straight to the agent with Ctrl+V.
 
 | Key | Action |
 |---|---|
@@ -99,7 +102,6 @@ terminals, and draws links like Warp: blue, underlined on hover).
 - `main.js`: window, terminals (node-pty), git status, project scan, settings, updates
 - `preload.js`: the bridge between window and main process
 - `shell/integration.ps1`: PowerShell integration (current folder, command blocks, optional prompt)
-- `shell/opencode-plugin.js`: reports OpenCode's status to Tern
 - `src/`: the UI (`renderer.js`, `git.js` with the Git and Worktrees views, `syntax.js` with the diff colors,
   `styles.css`, `themes.js`, `agents.js`, `icons.js`, `tooltip.js`, `i18n.js` with all texts in English and German)
 - `assets/`: app icon and the fonts Hack (terminal) and Inter (UI), each with its license in `assets/fonts/`

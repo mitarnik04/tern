@@ -882,17 +882,17 @@ class GitView extends ViewBase {
     showMenu(x, y, items);
   }
 
+  // local branches only, as in Visual Studio 2026: remote branches are in the list next to it
   async branchPicker(anchor) {
     const r = anchor.getBoundingClientRect();
-    const { local = [], remote = [] } = this.branchData || {};
-    const locals = new Set(local.map((b) => b.name));
+    const { local = [] } = this.branchData || {};
     showMenu(r.left, r.bottom + 4, [
       { icon: 'plus', label: t('gv.newBranch') + ' …', action: () => this.newBranch(this.status?.branch || 'HEAD') },
       'sep',
-      ...local.map((b) => ({ icon: b.current ? 'check' : 'branch', label: b.name, action: () => { if (!b.current) this.switchTo(b.name, false); } })),
-      ...(remote.length ? ['sep'] : []),
-      ...remote.filter((x) => !locals.has(x.name.replace(/^[^/]+\//, '')))
-        .map((x) => ({ icon: 'download', label: x.name, action: () => this.switchTo(x.name, true) })),
+      ...local.map((b) => ({
+        iconHtml: branchIcon(b.upstream && !b.gone ? 'up' : null, b.gone ? t('gv.gone.title') : b.upstream ? t('gv.tracked', { up: b.upstream }) : t('gv.localOnly')),
+        cls: `branch ${b.current ? 'current' : ''}`, label: b.name, action: () => { if (!b.current) this.switchTo(b.name, false); },
+      })),
     ]);
   }
 

@@ -54,6 +54,7 @@ const DEFAULT_CONFIG = {
   prettyPrompt: true,    // compact prompt with folder + git branch (PowerShell)
   language: 'en',        // en | de
   notifications: 'app',  // app: cards inside Tern | windows: also Windows notifications + taskbar flash | off
+  activeTabStatus: true, // the status mark (working, done, needs input) on the tab that is open, not only the others
   agents: ['claude'],    // coding agents that can be started: claude, opencode
   defaultAgent: 'claude', // the one a plain click starts
   claudeCommand: 'claude',
@@ -273,9 +274,8 @@ function cleanEnv() {
 }
 
 // OpenCode gets a theme "tern" made from the active Tern theme, written where OpenCode looks for
-// custom themes, so it also shows up in OpenCode's own /themes list. It is selected through an extra
-// TUI config layer; the user's own OpenCode settings stay untouched.
-const OPENCODE_TUI = path.join(app.getPath('userData'), 'opencode-tui.json');
+// custom themes, so it also shows up in OpenCode's own theme list. It is selected through an extra
+// CLI config layer (agentEnv); the user's own OpenCode settings stay untouched.
 const OPENCODE_THEME = path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'opencode', 'themes', 'tern.json');
 
 function mix(a, b, p) {
@@ -309,11 +309,8 @@ function writeOpencodeTheme(t) {
   fs.mkdirSync(path.dirname(OPENCODE_THEME), { recursive: true });
   fs.writeFileSync(OPENCODE_THEME, JSON.stringify({ $schema: 'https://opencode.ai/theme.json', theme }, null, 2));
 }
-// Tern's status plugin for OpenCode (shell/opencode-plugin.js) reports done / needs permission;
-// OpenCode can't read it from inside the app archive, so it is copied next to the config.
-const OPENCODE_PLUGIN = path.join(app.getPath('userData'), 'opencode-plugin.js');
-// The same for Claude Code: hooks, handed to the Claude sessions Tern starts (claude --settings), that
-// report working / done / needs permission as OSC 777 in the same format. Claude passes a hook's
+// Claude Code reports its status through hooks, handed to the Claude sessions Tern starts (claude --settings), that
+// report working / done / needs permission as OSC 777 (handleAgentEvent in the renderer). Claude passes a hook's
 // "terminalSequence" output to the terminal. Nothing is installed into Claude's own settings.
 const CLAUDE_HOOKS = path.join(app.getPath('userData'), 'claude-status.json');
 function claudeStatusArgs() {
@@ -338,17 +335,19 @@ function claudeStatusArgs() {
 
 function agentEnv(kind, theme) {
   if (kind !== 'opencode') return {};
-  fs.mkdirSync(path.dirname(OPENCODE_PLUGIN), { recursive: true });
-  fs.writeFileSync(OPENCODE_PLUGIN, fs.readFileSync(path.join(__dirname, 'shell', 'opencode-plugin.js')));
-  const env = { OPENCODE_CONFIG_CONTENT: JSON.stringify({ plugin: [require('url').pathToFileURL(OPENCODE_PLUGIN).href] }) };
+  // OpenCode 2 reports its status itself over OSC 7501: working and needs input always, done and failed with
+  // "terminal-results" on. That and the theme go in a CLI config layer, which OpenCode merges deeply over its
+  // cli.json; settings of the user's own in the variable stay.
+  let cli = {};
+  try { cli = JSON.parse(process.env.OPENCODE_CLI_CONFIG_CONTENT || '{}') || {}; } catch { /* not JSON: OpenCode would refuse it too */ }
+  cli = { ...cli, experimental: { ...cli.experimental, 'terminal-results': true } };
   if (config.opencodeTernTheme !== false && theme?.ansi) {
     try {
       writeOpencodeTheme(theme);
-      fs.writeFileSync(OPENCODE_TUI, JSON.stringify({ $schema: 'https://opencode.ai/tui.json', theme: 'tern' }, null, 2));
-      env.OPENCODE_TUI_CONFIG = OPENCODE_TUI;
+      cli.theme = { ...cli.theme, name: 'tern' };
     } catch { /* OpenCode then keeps its own theme */ }
   }
-  return env;
+  return { OPENCODE_CLI_CONFIG_CONTENT: JSON.stringify(cli) };
 }
 
 // An agent runs as the console's own process, not inside a PowerShell that would idle next to it
@@ -705,10 +704,24 @@ ipcMain.on('titlebar:colors', (_e, symbolColor, dark) => {
 
 // Electron's clipboard is asynchronous (since 45); readImage no longer exists, has() tells whether
 // there is a picture to hand to the agent.
+// Files copied in Explorer ("Copy", not "Copy as path") come as a list of file URLs; they are pasted as paths,
+// as Warp does.
 ipcMain.handle('clipboard:read', async () => {
   const text = await clipboard.readText().catch(() => '');
-  return { text, hasImage: !text && await clipboard.has('image/png').catch(() => false) };
+  if (text) return { text };
+  const files = await clipboardFiles();
+  if (files.length) return { text: '', files };
+  return { text: '', hasImage: await clipboard.has('image/png').catch(() => false) };
 });
+
+async function clipboardFiles() {
+  try {
+    if (!await clipboard.has('text/uri-list')) return [];
+    const [item] = [].concat(await clipboard.read('text/uri-list'));
+    const list = await (await item.getType('text/uri-list')).text();
+    return list.split(/\r?\n/).filter((u) => u.startsWith('file:')).map((u) => require('url').fileURLToPath(u));
+  } catch { return []; }
+}
 ipcMain.on('clipboard:write', (_e, text) => { if (typeof text === 'string') clipboard.writeText(text).catch(() => {}); });
 
 ipcMain.on('open:explorer', (_e, dir) => shell.openPath(dir));
