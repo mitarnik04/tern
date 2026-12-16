@@ -24,10 +24,6 @@ const ICON_PATHS = {
   play: '<polygon points="6 3 20 12 6 21 6 3"/>',
   history: '<path d="M3 12a9 9 0 1 0 9-9 9.8 9.8 0 0 0-6.7 2.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
   check: '<polyline points="20 6 9 17 4 12"/>',
-  // status marks in line style: needs you, failed, done but not seen yet
-  'alert-circle': '<circle cx="12" cy="12" r="10"/><line x1="12" y1="7.5" x2="12" y2="12.5"/><line x1="12" y1="16.6" x2="12.01" y2="16.6"/>',
-  'alert-triangle': '<path d="M10.3 3.6 2.2 17.8A2 2 0 0 0 3.9 20.8h16.2a2 2 0 0 0 1.7-3L13.7 3.6a2 2 0 0 0-3.4 0Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
-  'check-dot': '<polyline points="14 8.5 7.5 15.5 3 11"/><circle cx="20" cy="13.5" r="3.2" fill="currentColor" stroke="none"/>',
   plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
   'chevron-down': '<polyline points="6 9 12 15 18 9"/>',
   chevron: '<polyline points="9 18 15 12 9 6"/>',

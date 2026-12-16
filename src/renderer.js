@@ -85,7 +85,6 @@ function applyTheme() {
   root.setProperty('--green', t.ansi[2]);
   root.setProperty('--yellow', t.ansi[3]);
   root.setProperty('--red', t.ansi[1]);
-  root.setProperty('--badge-ink', t.dark ? sidebarBase : '#ffffff');
   // syntax colors in the diff view; the ANSI palette is checked for contrast against bg
   root.setProperty('--syn-kw', t.ansi[5]);
   root.setProperty('--syn-str', t.ansi[3]);
@@ -1156,23 +1155,19 @@ function tabState(tab) {
   return tab.activity ? 'output' : '';
 }
 
-// Two styles (setting statusStyle) for the marks that are news: filled badges ("plates", the default) or
-// line icons ("lines"). Either way the shapes and glyphs (! ✕ ✓) tell them apart without their colors;
-// looking turns "unseen" into the plain check.
-const BADGE_GLYPHS = {
-  waiting: '<path d="M12 6.8v5.8"/><circle class="ink" cx="12" cy="17" r="1.75"/>',
-  failed: '<path d="M15.5 8.5l-7 7M8.5 8.5l7 7"/>',
-  unseen: '<path d="M17 8.6l-6.6 6.8L7 12"/>',
+// The marks that are news are plain shapes, no glyphs: a ring with a core (needs you), a diamond (failed), a dot
+// (done, not seen yet). The outline tells them apart without their colors, and a glyph drawn at 16 px only broke
+// into stair steps. Drawn on a 16-unit grid, one unit a pixel. Looking turns "unseen" into the plain check.
+const SHAPES = {
+  waiting: '<circle class="o" cx="8" cy="8" r="4.25"/><circle cx="8" cy="8" r="1.75"/>',
+  failed: '<path d="M8 3.25 12.75 8 8 12.75 3.25 8Z"/>',
+  unseen: '<circle cx="8" cy="8" r="4"/>',
 };
-const LINE_ICONS = { waiting: 'alert-circle', failed: 'alert-triangle', unseen: 'check-dot' };
 
-function statusMark(st, style = state.config.statusStyle) {
+function statusMark(st) {
   if (!st) return '';
   const title = t('tab.st.' + st);
-  if (BADGE_GLYPHS[st]) {
-    if (style === 'lines') return `<span class="st ${st}" title="${title}">${icon(LINE_ICONS[st])}</span>`;
-    return `<span class="st plate ${st}" title="${title}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle class="disc" cx="12" cy="12" r="11"/>${BADGE_GLYPHS[st]}</svg></span>`;
-  }
+  if (SHAPES[st]) return `<span class="st shape ${st}" title="${title}"><svg viewBox="0 0 16 16" aria-hidden="true">${SHAPES[st]}</svg></span>`;
   if (st === 'busy') return `<span class="st busy" title="${title}"><span class="spinner"></span></span>`;
   if (st === 'output') return `<span class="st activity" title="${title}"></span>`;
   return `<span class="st ${st}" title="${title}">${icon(st === 'exited' ? 'x' : 'check')}</span>`;
@@ -2198,16 +2193,6 @@ function renderEditorPick() {
   pick.value = state.config.editor;
 }
 
-// the two mark styles side by side, each previewed with its real marks on the sidebar's background
-function renderStatusStyles() {
-  const current = state.config.statusStyle === 'lines' ? 'lines' : 'plates';
-  $('#set-status-style').innerHTML = ['plates', 'lines'].map((s) => `
-    <button type="button" class="mark-style ${s === current ? 'selected' : ''}" data-style="${s}" aria-pressed="${s === current}">
-      <span class="ms-preview">${['waiting', 'failed', 'unseen', 'done'].map((st) => statusMark(st, s)).join('')}</span>
-      <span class="ms-name">${t('set.statusStyle.' + s)}</span>
-    </button>`).join('');
-}
-
 function openSettings(tab) {
   const c = state.config;
   $('#set-language').value = window.LANG;
@@ -2233,7 +2218,6 @@ function openSettings(tab) {
   $('#set-active-status').checked = c.activeTabStatus !== false;
   $('#set-done-seen-mark').checked = c.doneSeenMark !== false;
   $('#set-status-pulse').checked = c.statusPulse !== false;
-  renderStatusStyles();
   renderFolderRules();
   showSettingsTab(typeof tab === 'string' ? tab : settingsTab); // a click handler passes its event
   $('#settings').classList.remove('hidden');
@@ -2439,13 +2423,6 @@ function bindSettings() {
   $('#set-notifications').addEventListener('change', (e) => setConfig({ notifications: e.target.value }));
   $('#set-active-status').addEventListener('change', (e) => { setConfig({ activeTabStatus: e.target.checked }); renderTabs(); });
   $('#set-done-seen-mark').addEventListener('change', (e) => { setConfig({ doneSeenMark: e.target.checked }); renderTabs(); });
-  $('#set-status-style').addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-style]');
-    if (!btn) return;
-    setConfig({ statusStyle: btn.dataset.style });
-    renderStatusStyles();
-    renderTabs();
-  });
   $('#set-status-pulse').addEventListener('change', (e) => {
     setConfig({ statusPulse: e.target.checked });
     document.body.classList.toggle('no-pulse', !e.target.checked);

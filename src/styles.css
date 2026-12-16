@@ -291,16 +291,16 @@ body.sidebar-collapsed #sidebar-resizer { display: none; }
 }
 .tab-rename::selection { background: var(--accent); color: var(--bg); }
 .sgroup-head .tab-rename { font-size: var(--text-xs); font-weight: 600; letter-spacing: 0.04em; margin-left: 0; }
-/* state mark, trailing; same 16px box for every state so rows never shift */
-.tab-status { flex: none; width: 16px; height: 16px; display: grid; place-items: center; }
+/* state mark, trailing; same 16px box for every state so rows never shift. Placed from the top, not centered:
+   the two text lines are 31px high, and centering put the mark on half a pixel, which blurred the badges */
+.tab-status { flex: none; width: 16px; height: 16px; display: grid; place-items: center; align-self: flex-start; margin-top: 7px; }
 .st { display: grid; place-items: center; }
 .st .icon { width: 14px; height: 14px; stroke-width: 2.6; }
 .st.done { color: var(--green); }
 .st.exited { color: var(--muted); }
-/* filled badges: news not looked at yet. The glyph takes the sidebar's own dark so it stands out in every theme */
-.st.plate svg { display: block; width: 16px; height: 16px; fill: none; stroke: var(--badge-ink); stroke-width: 3.2; stroke-linecap: round; stroke-linejoin: round; }
-.st.plate .disc { stroke: none; fill: currentColor; }
-.st.plate .ink { stroke: none; fill: var(--badge-ink); }
+/* news not looked at yet: plain shapes in the state's color (SHAPES in renderer.js) */
+.st.shape svg { display: block; width: 16px; height: 16px; fill: currentColor; }
+.st.shape .o { fill: none; stroke: currentColor; stroke-width: 1.5; }
 .st.waiting { color: var(--yellow); animation: st-pulse 1.6s cubic-bezier(0.16, 1, 0.3, 1) 2; }
 .st.failed { color: var(--red); }
 .st.unseen { color: var(--green); }
@@ -783,28 +783,6 @@ body.no-tabs #panel { visibility: hidden; }
 .row input[type="range"] { width: 200px; accent-color: var(--accent); }
 .row input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); }
 output { width: 40px; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
-
-/* status mark style: two small cards like the theme cards, each a strip of real marks on the sidebar's ground */
-.mark-styles { display: flex; gap: 8px; flex: none; }
-.mark-style {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 7px;
-  padding: 7px 7px 6px;
-  border-radius: 10px;
-  border: 2px solid transparent;
-  outline: 1px solid var(--border);
-  background: none;
-  cursor: pointer;
-  transition: background-color 150ms ease-out;
-}
-.mark-style:hover { background: var(--hover); }
-.mark-style.selected { border-color: var(--accent); outline: none; }
-.mark-style:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.ms-preview { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 7px; background: var(--sidebar-bg); }
-.ms-preview .st { width: 16px; height: 16px; }
-.ms-name { font-size: var(--text-sm); font-weight: 600; }
 
 #theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
 .theme-card {

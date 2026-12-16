@@ -55,9 +55,8 @@ const DEFAULT_CONFIG = {
   language: 'en',        // en | de
   notifications: 'app',  // app: cards inside Tern | windows: also Windows notifications + taskbar flash | off
   activeTabStatus: true, // the status mark (working, done, needs input) on the tab that is open, not only the others
-  statusStyle: 'plates', // marks for news in the session list: plates (filled badges) | lines
   doneSeenMark: true,    // the check mark on a finished session you have already looked at
-  statusPulse: true,     // the "needs you" badge pulses twice when it appears
+  statusPulse: true,     // the "needs you" mark pulses twice when it appears
   agents: ['claude'],    // coding agents that can be started: claude, opencode
   defaultAgent: 'claude', // the one a plain click starts
   claudeCommand: 'claude',
@@ -108,6 +107,8 @@ if ('desktopNotify' in config) {
   config.notifications = config.desktopNotify ? 'windows' : 'app';
   delete config.desktopNotify;
 }
+// The choice of status mark styles is gone: one style for everyone.
+delete config.statusStyle;
 // The agents picked in the installer (build/installer.nsh): applied once, also over existing settings,
 // since a reinstall asked again; then the file goes.
 {
