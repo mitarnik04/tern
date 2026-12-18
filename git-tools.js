@@ -147,14 +147,16 @@ async function worktrees(dir) {
 // Removes a linked worktree completely: git's own record, the folder with everything in it
 // (ignored files such as node_modules too), and stale records of folders deleted by hand.
 // The branch stays. Answers whether the folder is really gone.
+// Deleting a large worktree takes minutes on Windows: git gets that long instead of the usual two, and
+// what it leaves is deleted asynchronously, since a synchronous delete would freeze the whole app.
 async function removeWorktree(dir, wtPath, { force }) {
   const args = ['worktree', 'remove'];
   if (force) args.push('--force', '--force'); // twice: also when the worktree is locked
-  const r = await git(dir, [...args, wtPath]);
+  const r = await git(dir, [...args, wtPath], { timeout: 30 * 60000 });
   await git(dir, ['worktree', 'prune']);
   // git leaves the folder behind when Windows holds a file in it open for a moment; retry a few times
   for (let i = 0; i < 5 && exists(wtPath) && (r.ok || force); i++) {
-    try { fs.rmSync(wtPath, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); } catch { /* still in use */ }
+    try { await fs.promises.rm(wtPath, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); } catch { /* still in use */ }
     if (exists(wtPath)) await new Promise((res) => setTimeout(res, 400));
   }
   const gone = !exists(wtPath);

@@ -1183,7 +1183,7 @@ function tabRow(tab, index) {
   return `
     <li class="tab-item ${tab.kind} ${tab.exited ? 'exited' : ''} ${tab.id === state.activeId ? 'active' : ''} ${color ? 'tinted' : ''}"
       data-id="${tab.id}" draggable="true" ${color ? `style="--tc:${color}"` : ''}
-      title="${esc(tab.cwd)}${index < 9 ? t('tab.hint', { n: index + 1 }) : ''}">
+      title="${esc(tabTitle(tab))}&#10;${esc(tab.cwd)}${index < 9 ? t('tab.hint', { n: index + 1 }) : ''}">
       <span class="tab-avatar" title="${isAgent(tab.kind) ? t('tab.kind.agent', { agent: AGENTS[tab.kind].full }) : tab.view ? t('gv.kind.' + tab.view) : t('tab.kind.shell')}">${icon(kindIcon(tab.kind))}</span>
       <span class="tab-text">
         <div class="tab-name">${esc(tabTitle(tab))}</div>
