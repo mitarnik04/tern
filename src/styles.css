@@ -316,6 +316,8 @@ body.no-pulse .st.waiting { animation: none; }
   border-top-color: var(--accent);
   animation: spin 0.8s linear infinite;
 }
+/* slower rather than still: a still ring looks like a program that hangs */
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }
 .tab-item.claude .spinner { border-top-color: var(--claude); }
 @keyframes spin { to { transform: rotate(360deg); } }
 .tab-close { display: none; width: 22px; height: 22px; margin: -3px -3px -3px 0; }
@@ -1387,6 +1389,7 @@ body.paused #bg-layer *, body.paused #bg-layer { animation-play-state: paused !i
 }
 .gv-gone > .icon { width: 15px; height: 15px; color: var(--yellow); flex: none; }
 .gv-gone span { flex: 1; }
+.gv-gone .scope-btn:disabled { opacity: 0.5; cursor: default; pointer-events: none; }
 .gv-gone b { font-family: var(--mono); font-weight: 500; }
 .gv-blist { flex: 1; overflow-y: auto; padding: 6px 8px 14px; }
 .gv-group {
@@ -1457,6 +1460,7 @@ body.paused #bg-layer *, body.paused #bg-layer { animation-play-state: paused !i
   font-size: 11px; white-space: nowrap;
 }
 .gv-badge .icon { width: 11px; height: 11px; }
+.gv-badge .spinner { width: 9px; height: 9px; border-width: 1.5px; }
 .gv-badge.gone { background: color-mix(in srgb, var(--red) 15%, transparent); color: var(--red); }
 .gv-badge.warn { background: color-mix(in srgb, var(--yellow) 15%, transparent); color: var(--yellow); }
 .gv-badge.ok { background: color-mix(in srgb, var(--green) 13%, transparent); color: var(--green); }
@@ -1515,6 +1519,10 @@ body.paused #bg-layer *, body.paused #bg-layer { animation-play-state: paused !i
 .wv-item:hover { border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
 .wv-item.main { background: color-mix(in srgb, var(--accent) 6%, transparent); }
 .wv-item.missing { opacity: 0.7; border-style: dashed; }
+/* being deleted: the row recedes and offers nothing, only its spinner and state speak. Muted colors instead of
+   opacity, so the state itself stays readable. */
+.wv-item.removing { background: none; border-color: var(--faint); }
+.wv-item.removing :is(.wv-name, .wv-branch), .gv-br.removing :is(.gv-brname, .gv-bricon) { color: var(--muted); }
 .wv-icon { width: 34px; height: 34px; flex: none; display: grid; place-items: center; border-radius: 9px; background: var(--faint); color: var(--muted); }
 .wv-item.main .wv-icon { background: var(--accent-soft); color: var(--accent); }
 .wv-icon .icon { width: 17px; height: 17px; }
