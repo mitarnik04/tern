@@ -26,9 +26,9 @@ app.whenReady().then(async()=>{
   for(let i=0;i<30;i++){fs.mkdirSync(w+'/src'+i);fs.writeFileSync(w+'/src'+i+'/f.txt','x')}
   const after=prep(w,b); await new Promise(r=>setTimeout(r,500));
   const listed=async()=>(await call('gitx:worktrees',m)).list.some(x=>!x.main);
-  const t=Date.now(); const r=await call('gitx:op',m,'removeWorktree',{path:w,force:true});
+  const t=Date.now(); const r=await Promise.race([call('gitx:op',m,'removeWorktree',{path:w,force:true}),new Promise(r=>setTimeout(r,40000,{ok:'HANGS',err:'no answer after 40 s'}))]);
   log(`[${name}] ok=${r.ok} ${Date.now()-t}ms folder=${fs.existsSync(w)} entries=${count(w)} stillListed=${await listed()} err=${JSON.stringify(r.err)}`);
-  if(!r.ok){ const d=await call('gitx:op',m,'deleteBranch',{name:'feat',force:true,worktree:await listed()?w:null}); log(`   then deleteBranch: ok=${d.ok} err=${JSON.stringify((d.err||'').slice(0,200))} folder=${fs.existsSync(w)}`); }
+  if(r.ok!==true){ const d=await Promise.race([call('gitx:op',m,'deleteBranch',{name:'feat',force:true,worktree:await listed()?w:null}),new Promise(r=>setTimeout(r,40000,{ok:'HANGS'}))]); log(`   then deleteBranch: ok=${d.ok} err=${JSON.stringify((d.err||'').slice(0,200))} folder=${fs.existsSync(w)}`); }
   const note=after?.(); if(note)log('   '+note);
   if(fs.existsSync(w)&&name==='cwd_held'){ await new Promise(r=>setTimeout(r,800)); const l=await listed(); const r2=l?await call('gitx:op',m,'removeWorktree',{path:w,force:true}):{ok:false,err:'no longer offered'}; log(`   retry after program ended: ok=${r2.ok} folder=${fs.existsSync(w)} err=${r2.err}`);}
  }
