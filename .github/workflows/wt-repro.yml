@@ -19,4 +19,9 @@ jobs:
           git config --global --get core.longpaths
           $p = Start-Process node_modules\electron\dist\electron.exe -ArgumentList '.repro\repro.js' -PassThru
           if (-not $p.WaitForExit(400000)) { $p.Kill(); Write-Output 'TIMEOUT' }
+          $env:SHOTS = "$env:RUNNER_TEMP\shots"
+          node .repro\ui.js
           Get-Content $env:OUT
+          exit 0
+      - uses: actions/upload-artifact@v4
+        with: { name: shots, path: '${{ runner.temp }}/shots', retention-days: 1 }

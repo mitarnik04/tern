@@ -28,9 +28,17 @@ app.whenReady().then(async()=>{
   const listed=async()=>(await call('gitx:worktrees',m)).list.some(x=>!x.main);
   const t=Date.now(); const r=await Promise.race([call('gitx:op',m,'removeWorktree',{path:w,force:true}),new Promise(r=>setTimeout(r,40000,{ok:'HANGS',err:'no answer after 40 s'}))]);
   log(`[${name}] ok=${r.ok} ${Date.now()-t}ms folder=${fs.existsSync(w)} entries=${count(w)} stillListed=${await listed()} err=${JSON.stringify(r.err)}`);
-  if(r.ok!==true){ const d=await Promise.race([call('gitx:op',m,'deleteBranch',{name:'feat',force:true,worktree:await listed()?w:null}),new Promise(r=>setTimeout(r,40000,{ok:'HANGS'}))]); log(`   then deleteBranch: ok=${d.ok} err=${JSON.stringify((d.err||'').slice(0,200))} folder=${fs.existsSync(w)}`); }
+  if(r.ok!==true){ const d=await Promise.race([call('gitx:op',m,'deleteBranch',{name:'feat',force:true}),new Promise(r=>setTimeout(r,40000,{ok:'HANGS'}))]); log(`   then deleteBranch: ok=${d.ok} err=${JSON.stringify((d.err||'').slice(0,200))} folder=${fs.existsSync(w)}`); }
   const note=after?.(); if(note)log('   '+note);
   if(fs.existsSync(w)&&name==='cwd_held'){ await new Promise(r=>setTimeout(r,800)); const l=await listed(); const r2=l?await call('gitx:op',m,'removeWorktree',{path:w,force:true}):{ok:false,err:'no longer offered'}; log(`   retry after program ended: ok=${r2.ok} folder=${fs.existsSync(w)} err=${r2.err}`);}
  }
+
+ { const b=path.join(base,'refuse'),m=path.join(b,'main'),x=path.join(b,'other'); fs.mkdirSync(x,{recursive:true}); fs.writeFileSync(x+'/keep','k'); execFileSync('git',['init','-q',m]); fs.writeFileSync(m+'/a','a'); execFileSync('git',['add','.'],{cwd:m}); execFileSync('git',['-c','user.name=x','-c','user.email=x@x','commit','-qm','i'],{cwd:m});
+   const r1=await call('gitx:op',m,'removeWorktree',{path:x}),r2=await call('gitx:op',m,'removeWorktree',{path:m}); log(`[refuse] ok=${r1.ok},${r2.ok} kept=${fs.existsSync(x+'/keep')},${fs.existsSync(m+'/a')}`); }
+ for (const how of ['git','tern']) { const b=path.join(base,'big'+how),m=path.join(b,'main'),w=path.join(b,'wt'); execFileSync('git',['init','-q',m]); fs.writeFileSync(m+'/.gitignore','node_modules'); execFileSync('git',['add','.'],{cwd:m}); execFileSync('git',['-c','user.name=x','-c','user.email=x@x','commit','-qm','i'],{cwd:m}); execFileSync('git',['worktree','add','-q','-b','f',w],{cwd:m,stdio:'ignore'});
+   for(let i=0;i<600;i++){const p=path.join(w,'node_modules/p'+i);fs.mkdirSync(p,{recursive:true});for(let k=0;k<50;k++)fs.writeFileSync(p+'/'+k+'.js','x')}
+   let last=performance.now(),max=0;const iv=setInterval(()=>{const n=performance.now();max=Math.max(max,n-last-5);last=n},5); await new Promise(r=>setTimeout(r,300)); max=0; const t=Date.now();
+   if(how==='git') await new Promise(r=>require(TERN+'/exec-off.js').execFileOff('git',['worktree','remove','-f','-f',w],{cwd:m},r)); else await call('gitx:op',m,'removeWorktree',{path:w});
+   clearInterval(iv); log(`[big] 30000 files via ${how}: ${Date.now()-t}ms longest main-thread stall ${max.toFixed(0)}ms folder=${fs.existsSync(w)}`); }
  app.exit(0);
 });
