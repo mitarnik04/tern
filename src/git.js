@@ -133,7 +133,9 @@ Object.assign(window.I18N.de, {
   'wv.del.sessions': '{n} offene Session(s) in diesem Worktree werden geschlossen.',
   'wv.del.ok': 'Entfernen',
   'wv.ok.removed': 'Worktree „{name}“ entfernt, der Ordner ist gelöscht.',
-  'wv.err.removed': 'Der Ordner von „{name}“ ließ sich nicht vollständig löschen ({err}). Läuft dort noch ein Programm?',
+  'wv.err.removed': 'Der Ordner von „{name}“ ließ sich nicht vollständig löschen ({err}). Beende Programme, die ihn noch benutzen, und entferne den Worktree dann erneut.',
+  'wv.removing': 'Wird gelöscht …',
+  'wv.removingWt': 'Worktree wird gelöscht …',
   'wv.ok.pruned': 'Verwaiste Einträge entfernt.',
 });
 
@@ -263,7 +265,9 @@ Object.assign(window.I18N.en, {
   'wv.del.sessions': '{n} open session(s) in this worktree are closed.',
   'wv.del.ok': 'Remove',
   'wv.ok.removed': 'Worktree “{name}” removed, its folder is deleted.',
-  'wv.err.removed': 'The folder of “{name}” could not be deleted completely ({err}). Is a program still running there?',
+  'wv.err.removed': 'The folder of “{name}” could not be deleted completely ({err}). Close programs still using it, then remove the worktree again.',
+  'wv.removing': 'Deleting …',
+  'wv.removingWt': 'Deleting worktree …',
   'wv.ok.pruned': 'Orphaned entries removed.',
 });
 
@@ -614,7 +618,7 @@ class GitView extends ViewBase {
     banner.classList.toggle('hidden', !gone.length);
     if (gone.length) {
       banner.innerHTML = `${icon('trash')}<span>${esc(t('gv.goneBanner', { n: gone.length }))}: <b>${gone.map((b) => esc(b.name)).join(', ')}</b></span>
-        <button class="scope-btn danger" data-act="delete-gone">${esc(t('gv.goneDelete'))}</button>`;
+        <button class="scope-btn danger" data-act="delete-gone" ${this.deletingGone ? 'disabled' : ''}>${esc(t('gv.goneDelete'))}</button>`;
     }
     const here = (wt) => wt && insidePath(this.dir, wt);
     // in a folder only the last part of the name shows; the whole name is its tooltip
@@ -622,9 +626,11 @@ class GitView extends ViewBase {
     const localRows = this.renderTree(branchTree(local.filter((b) => match(b.name)), (b) => b.name), 'local:', 0, (b, leaf, d) => {
       // incoming and outgoing commits are counted in the header, for the branch you are on
       const badges = [];
-      if (b.worktree && !here(b.worktree)) badges.push(`<span class="gv-badge wt" title="${esc(b.worktree)}">${icon('worktree')}${esc(t('gv.inWorktree', { name: basename(b.worktree) }))}</span>`);
+      const removing = isRemoving(b.worktree);
+      if (removing) badges.push(`<span class="gv-badge" title="${esc(b.worktree)}"><span class="spinner"></span>${esc(t('wv.removingWt'))}</span>`);
+      else if (b.worktree && !here(b.worktree)) badges.push(`<span class="gv-badge wt" title="${esc(b.worktree)}">${icon('worktree')}${esc(t('gv.inWorktree', { name: basename(b.worktree) }))}</span>`);
       return `
-        <div class="gv-br ${b.current ? 'current' : ''}" data-kind="local" data-branch="${esc(b.name)}" style="--d: ${d}">
+        <div class="gv-br ${b.current ? 'current' : ''} ${removing ? 'removing' : ''}" ${removing ? 'aria-busy="true"' : ''} data-kind="local" data-branch="${esc(b.name)}" style="--d: ${d}">
           ${branchIcon(b.upstream && !b.gone ? 'up' : null, b.gone ? t('gv.gone.title') : b.upstream ? t('gv.tracked', { up: b.upstream }) : t('gv.localOnly'))}${nameEl(b.name, leaf)}${badges.join('')}
           <span class="gv-brdate" title="${esc(b.subject)}">${esc(ago(b.date))}</span>
           <button class="icon-btn gv-brmore" data-act="branch-menu" title="${esc(t('gv.more'))}">${icon('more')}</button>
@@ -872,12 +878,13 @@ class GitView extends ViewBase {
     const remote = row.dataset.kind === 'remote';
     const b = !remote && this.branchData.local.find((l) => l.name === name);
     const items = [];
-    if (!b || !b.current) items.push({ icon: 'check', label: t('gv.checkout'), action: () => this.switchTo(name, remote) });
+    const removing = !!b && isRemoving(b.worktree); // neither switched to nor deleted twice meanwhile
+    if (!removing && (!b || !b.current)) items.push({ icon: 'check', label: t('gv.checkout'), action: () => this.switchTo(name, remote) });
     items.push({ icon: 'plus', label: t('gv.newFrom'), action: () => this.newBranch(name) });
-    if (b && b.worktree && !insidePath(this.dir, b.worktree)) {
+    if (b && b.worktree && !removing && !insidePath(this.dir, b.worktree)) {
       items.push({ icon: 'terminal', label: t('gv.openWorktree'), action: () => launch(b.worktree, 'shell') });
     }
-    if (b && !b.current) items.push('sep', { icon: 'trash', label: t('gv.deleteBranch'), danger: true, action: () => this.deleteBranch(b) });
+    if (b && !b.current && !removing) items.push('sep', { icon: 'trash', label: t('gv.deleteBranch'), danger: true, action: () => this.deleteBranch(b) });
     if (remote) items.push('sep', { icon: 'trash', label: t('gv.deleteRemote'), danger: true, action: () => this.deleteRemote(name) });
     showMenu(x, y, items);
   }
@@ -955,6 +962,10 @@ class GitView extends ViewBase {
     this.run('createBranch', res, t('gv.ok.branch', { name: res.name }));
   }
 
+  renderRemoving() { this.renderBranchList(); }
+
+  showsWorktree(wt) { return this.branchData.local.some((b) => samePath(b.worktree, wt)); }
+
   async deleteBranch(b) {
     const wt = b.worktree && !insidePath(this.dir, b.worktree) ? b.worktree : null;
     const ok = await gvDialog({
@@ -964,8 +975,9 @@ class GitView extends ViewBase {
       buttons: [{ label: t('gv.del.ok'), kind: 'danger primary', value: true }, { label: t('gv.cancel'), value: null }],
     });
     if (!ok) return;
-    if (wt) closeSessionsIn(wt);
-    let r = await this.run('deleteBranch', { name: b.name, worktree: wt });
+    // a branch checked out in a worktree cannot be deleted: that worktree goes first
+    if (wt && !(await removeWorktree(this, wt))) return;
+    let r = await this.run('deleteBranch', { name: b.name });
     if (!r.ok && /not fully merged/i.test(r.err)) {
       const force = await gvDialog({
         title: t('gv.del.title', { name: b.name }),
@@ -1000,16 +1012,20 @@ class GitView extends ViewBase {
       buttons: [{ label: t('gv.goneDelete'), kind: 'danger primary', value: true }, { label: t('gv.cancel'), value: null }],
     });
     if (!ok) return;
-    this.setBusy('delete-gone');
+    this.deletingGone = true;
+    this.renderBranchList();
     const errors = [];
     let n = 0;
     for (const b of doomed) {
       const wt = b.worktree && !insidePath(this.dir, b.worktree) ? b.worktree : null;
-      if (wt) closeSessionsIn(wt);
-      const r = await api.gitOp(this.dir, 'deleteBranch', { name: b.name, force: true, worktree: wt });
+      if (wt) {
+        const w = await removeWorktreeFolder(this.dir, wt);
+        if (!w.ok) { errors.push(`${b.name}: ${w.err}`); continue; }
+      }
+      const r = await api.gitOp(this.dir, 'deleteBranch', { name: b.name, force: true });
       if (r.ok) n++; else errors.push(`${b.name}: ${r.err}`);
     }
-    this.setBusy(null);
+    this.deletingGone = false;
     await this.refresh();
     if (errors.length) this.error(errors.join(' · '));
     else this.info(t('gv.ok.deleted', { n }));
@@ -1148,11 +1164,44 @@ function renderDiff(rows, path) {
   return { html: html.join(''), blocks, total: shown.length };
 }
 
-// Sessions whose folder lies inside dir: Windows cannot delete a folder a process is working in.
-function closeSessionsIn(dir) {
-  const ids = state.tabs.filter((x) => !x.view && insidePath(x.cwd, dir)).map((x) => x.id);
-  ids.forEach((id) => closeTab(id));
-  return ids.length;
+// Sessions that keep the folder dir in use, which stops Windows from deleting it: those in it, those started in it
+// (PowerShell's process stays there whatever folder its prompt shows), and Git views of it, which run git there.
+const sessionsIn = (dir) => state.tabs.filter((x) => insidePath(x.cwd, dir) || insidePath(x.startCwd, dir));
+
+// Worktrees being deleted, by lower-case path. A large one takes minutes, so nothing waits for it: every view shows
+// the state in the worktree's or branch's row, and the rest of the repository stays usable.
+const removingWts = new Set();
+const isRemoving = (wt) => !!wt && removingWts.has(wt.toLowerCase());
+
+// Worktrees and Git views, which show the state
+const repoViews = () => state.tabs.filter((x) => x.view && !x.controller.loading).map((x) => x.controller);
+
+async function removeWorktreeFolder(dir, wt) {
+  const key = wt.toLowerCase();
+  removingWts.add(key);
+  const sessions = sessionsIn(wt);
+  sessions.forEach((x) => closeTab(x.id));
+  for (const v of repoViews()) v.renderRemoving();
+  let r;
+  try {
+    if (sessions.length) await new Promise((res) => setTimeout(res, 700)); // let their processes end
+    r = await api.gitOp(dir, 'removeWorktree', { path: wt });
+  } catch (e) {
+    r = { ok: false, err: e.message };
+  }
+  // a folder that is gone keeps its state until the views have the new list, so its row never looks usable again
+  if (!r.ok) removingWts.delete(key);
+  await Promise.all(repoViews().filter((v) => v.showsWorktree(wt)).map((v) => v.refresh()));
+  removingWts.delete(key);
+  if (r.ok) state.config.recent = Object.fromEntries(Object.entries(state.config.recent || {}).filter(([d]) => !insidePath(d, wt)));
+  return r;
+}
+
+// the same for one worktree, with the failure in the view's info bar
+async function removeWorktree(view, wt) {
+  const r = await removeWorktreeFolder(view.dir, wt);
+  if (!r.ok) view.info(t('wv.err.removed', { name: basename(wt), err: r.err }), 'error');
+  return r.ok;
 }
 
 // ================================================================ Worktrees view
@@ -1203,23 +1252,26 @@ class WorktreesView extends ViewBase {
 
   render() {
     const listEl = this.el.querySelector('.wv-list');
-    const orphans = this.list.filter((w) => w.prunable || w.missing);
+    const orphans = this.list.filter((w) => (w.prunable || w.missing) && !isRemoving(w.path));
     this.el.querySelector('[data-act="prune"]').classList.toggle('hidden', !orphans.length);
     const rows = this.list.slice().sort((a, b) => (b.main - a.main) || basename(a.path).localeCompare(basename(b.path)));
     listEl.innerHTML = rows.map((w) => {
       const name = basename(w.path);
       const chips = [];
-      if (w.missing || w.prunable) chips.push(`<span class="gv-badge gone">${esc(t('wv.missing'))}</span>`);
+      const removing = isRemoving(w.path);
+      const missing = !removing && (w.missing || w.prunable);
+      if (removing) chips.push(`<span class="gv-badge">${esc(t('wv.removing'))}</span>`);
+      else if (missing) chips.push(`<span class="gv-badge gone">${esc(t('wv.missing'))}</span>`);
       else {
         chips.push(w.dirty ? `<span class="gv-badge warn">${esc(t('wv.dirty', { n: w.dirty }))}</span>` : `<span class="gv-badge ok">${esc(t('wv.clean'))}</span>`);
         if (w.ahead) chips.push(`<span class="gv-badge">${esc(t('wv.ahead', { n: w.ahead }))}</span>`);
         else if (w.branch && !w.upstream && !w.main) chips.push(`<span class="gv-badge">${esc(t('wv.noUpstream'))}</span>`);
       }
-      if (w.locked) chips.push(`<span class="gv-badge">${esc(t('wv.locked'))}</span>`);
+      if (w.locked && !removing) chips.push(`<span class="gv-badge">${esc(t('wv.locked'))}</span>`);
       const sessions = state.tabs.filter((x) => !x.view && insidePath(x.cwd, w.path)).length;
       return `
-        <div class="wv-item ${w.main ? 'main' : ''} ${w.missing || w.prunable ? 'missing' : ''}" data-path="${esc(w.path)}">
-          <div class="wv-icon">${icon(w.main ? 'folder' : 'worktree')}</div>
+        <div class="wv-item ${w.main ? 'main' : ''} ${missing ? 'missing' : ''} ${removing ? 'removing' : ''}" ${removing ? 'aria-busy="true"' : ''} data-path="${esc(w.path)}">
+          <div class="wv-icon">${removing ? '<span class="spinner"></span>' : icon(w.main ? 'folder' : 'worktree')}</div>
           <div class="wv-main">
             <div class="wv-name">${esc(name)}${w.main ? `<span class="gv-badge accent">${esc(t('wv.main'))}</span>` : ''}${sessions ? `<span class="wv-sessions" title="${esc(String(sessions))}">${icon('terminal')}${sessions}</span>` : ''}</div>
             <div class="wv-branch">${icon('branch')}<span>${esc(w.branch || (w.head ? `@${w.head}` : ''))}</span></div>
@@ -1230,7 +1282,7 @@ class WorktreesView extends ViewBase {
             ${w.subject ? `<div class="wv-last"><span class="wv-subject">${esc(w.subject)}</span><span>${esc(ago(w.date))}</span></div>` : ''}
           </div>
           <div class="wv-actions">
-            ${w.missing || w.prunable ? '' : `
+            ${missing ? '' : `
               <button class="icon-btn" data-act="shell" title="${esc(t('wv.shell'))}">${icon('terminal')}</button>
               <button class="icon-btn" data-act="agent" title="${esc(t('wv.agent', { agent: agentName() }))}">${icon(kindIcon(defaultAgent()))}</button>
               <button class="icon-btn" data-act="explorer" title="${esc(t('wv.explorer'))}">${icon('folder')}</button>`}
@@ -1259,9 +1311,13 @@ class WorktreesView extends ViewBase {
     }
   }
 
+  renderRemoving() { this.render(); }
+
+  showsWorktree(wt) { return this.list.some((w) => samePath(w.path, wt)); }
+
   async remove(w) {
     const name = basename(w.path);
-    const sessions = state.tabs.filter((x) => !x.view && insidePath(x.cwd, w.path)).length;
+    const sessions = sessionsIn(w.path).length;
     const notes = [];
     if (w.dirty) notes.push(`<p class="gv-warn">${esc(t('wv.del.dirty', { n: w.dirty }))}</p>`);
     if (sessions) notes.push(`<p class="muted">${esc(t('wv.del.sessions', { n: sessions }))}</p>`);
@@ -1272,16 +1328,7 @@ class WorktreesView extends ViewBase {
       buttons: [{ label: t('wv.del.ok'), kind: 'danger primary', value: true }, { label: t('gv.cancel'), value: null }],
     });
     if (!ok) return;
-    if (closeSessionsIn(w.path)) await new Promise((r) => setTimeout(r, 700)); // let their processes end
-    this.setBusy('remove');
-    const r = await api.gitOp(this.dir, 'removeWorktree', { path: w.path, force: true });
-    this.setBusy(null);
-    await this.refresh();
-    if (r.ok) {
-      state.config.recent = Object.fromEntries(Object.entries(state.config.recent || {}).filter(([d]) => !insidePath(d, w.path)));
-      this.info(t('wv.ok.removed', { name }));
-    }
-    else this.info(t('wv.err.removed', { name, err: r.err }), 'error');
+    if (await removeWorktree(this, w.path)) this.info(t('wv.ok.removed', { name }));
   }
 }
 

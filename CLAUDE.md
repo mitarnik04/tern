@@ -48,6 +48,7 @@ checked inside a real agent session, not only in a shell.
   info, project scanner, updates.
 - `git-tools.js`: Git and Worktrees sessions, PR chip (GitHub, Azure DevOps).
 - `exec-off.js`: process starts on a worker thread.
+- `delete-tree.js`: deletes a worktree's folder, on a worker thread.
 - `preload.js`: the `api` bridge. Promises from it cannot be awaited through CDP `Runtime.evaluate`; wrap
   them in a native Promise when testing.
 - `src/`: `renderer.js` (tabs, terminals, sidebar), `git.js` (Git/Worktrees views), `agents.js`,
