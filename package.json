@@ -48,6 +48,7 @@
       "main.js",
       "git-tools.js",
       "exec-off.js",
+      "delete-tree.js",
       "repo-watch.js",
       "preload.js",
       "src/**",

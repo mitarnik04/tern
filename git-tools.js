@@ -3,6 +3,7 @@
 // worktrees. Every operation is a plain git command in the repository; nothing is cached here.
 
 const { execFileOff } = require('./exec-off');
+const { deleteTree } = require('./delete-tree');
 const fs = require('fs');
 const path = require('path');
 
@@ -109,7 +110,8 @@ async function branches(dir) {
 
 // ---------------------------------------------------------------- worktrees
 
-async function worktrees(dir) {
+// git's list alone, the main worktree first
+async function listWorktrees(dir) {
   const r = await git(dir, ['worktree', 'list', '--porcelain']);
   if (!r.ok) return { list: [], error: r.err };
   const list = [];
@@ -125,8 +127,15 @@ async function worktrees(dir) {
     else if (line.startsWith('prunable')) cur.prunable = line.slice(9) || true;
   }
   list.forEach((w, i) => { w.main = i === 0; });
+  return { list };
+}
+
+async function worktrees(dir) {
+  const { list, error } = await listWorktrees(dir);
+  if (error) return { list, error };
   // per worktree: uncommitted files, commits not pushed, last commit
   await Promise.all(list.map(async (w) => {
+    if (removing.has(w.path.toLowerCase())) return; // git working in the folder would keep Windows from deleting it
     if (w.bare || w.prunable || !exists(w.path)) { w.missing = !exists(w.path); return; }
     const [st, log] = await Promise.all([
       git(w.path, ['status', '--porcelain=v2', '--branch', '--untracked-files=all']),
@@ -144,24 +153,29 @@ async function worktrees(dir) {
   return { list };
 }
 
-// Removes a linked worktree completely: git's own record, the folder with everything in it
-// (ignored files such as node_modules too), and stale records of folders deleted by hand.
-// The branch stays. Answers whether the folder is really gone.
-// Deleting a large worktree takes minutes on Windows: git gets that long instead of the usual two, and
-// what it leaves is deleted asynchronously, since a synchronous delete would freeze the whole app.
-async function removeWorktree(dir, wtPath, { force }) {
-  const args = ['worktree', 'remove'];
-  if (force) args.push('--force', '--force'); // twice: also when the worktree is locked
-  const r = await git(dir, [...args, wtPath], { timeout: 30 * 60000 });
+// Removes a linked worktree completely: the folder with everything in it (ignored files such as node_modules
+// too), then git's own record. The branch stays. The folder goes first: while anything of it is left, git still
+// knows the worktree, so Tern lists it and it can be removed again. A second request for a folder that is already
+// being deleted (another view) waits for the first.
+const removing = new Map(); // lower-case path -> promise
+
+function removeWorktree(dir, wtPath) {
+  const key = path.normalize(wtPath).toLowerCase();
+  if (!removing.has(key)) removing.set(key, doRemoveWorktree(dir, wtPath).finally(() => removing.delete(key)));
+  return removing.get(key);
+}
+
+async function doRemoveWorktree(dir, wtPath) {
+  // only a folder that git lists as a linked worktree is ever deleted; the first entry is the main one
+  const { list, error } = await listWorktrees(dir);
+  const known = list.slice(1).some((w) => w.path.toLowerCase() === path.normalize(wtPath).toLowerCase());
+  if (!known) return { ok: false, err: error || 'not a linked worktree' };
+  const failed = await deleteTree(path.normalize(wtPath));
+  if (failed) return { ok: false, err: `${path.relative(wtPath, failed.path) || path.basename(wtPath)}: ${failed.code}` };
+  // the folder is gone, only git's record is left; --force twice: also when the worktree is locked
+  const r = await git(dir, ['worktree', 'remove', '--force', '--force', wtPath]);
   await git(dir, ['worktree', 'prune']);
-  // git leaves the folder behind when Windows holds a file in it open for a moment; retry a few times
-  for (let i = 0; i < 5 && exists(wtPath) && (r.ok || force); i++) {
-    try { await fs.promises.rm(wtPath, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }); } catch { /* still in use */ }
-    if (exists(wtPath)) await new Promise((res) => setTimeout(res, 400));
-  }
-  const gone = !exists(wtPath);
-  if (gone) await git(dir, ['worktree', 'prune']);
-  return { ok: gone, err: gone ? '' : (r.err || 'folder still in use') };
+  return { ok: r.ok, err: r.err };
 }
 
 // ---------------------------------------------------------------- operations
@@ -236,14 +250,7 @@ async function op(dir, name, a = {}) {
     }
     case 'createBranch':
       return a.checkout ? git(root, ['switch', '-c', a.name, a.base]) : git(root, ['branch', a.name, a.base]);
-    case 'deleteBranch': {
-      // a branch still checked out in a worktree cannot be deleted: remove that worktree first
-      if (a.worktree) {
-        const w = await removeWorktree(root, a.worktree, { force: true });
-        if (!w.ok) return w;
-      }
-      return git(root, ['branch', a.force ? '-D' : '-d', a.name]);
-    }
+    case 'deleteBranch': return git(root, ['branch', a.force ? '-D' : '-d', a.name]);
     case 'deleteRemoteBranch': {
       const [remote, ...rest] = a.name.split('/');
       return git(root, ['push', remote, '--delete', rest.join('/')]);
@@ -252,7 +259,7 @@ async function op(dir, name, a = {}) {
     case 'stashPop': return git(root, ['stash', 'pop', `stash@{${a.index}}`]);
     case 'stashApply': return git(root, ['stash', 'apply', `stash@{${a.index}}`]);
     case 'stashDrop': return git(root, ['stash', 'drop', `stash@{${a.index}}`]);
-    case 'removeWorktree': return removeWorktree(info.mainRoot, a.path, { force: a.force });
+    case 'removeWorktree': return removeWorktree(info.mainRoot, a.path);
     case 'pruneWorktrees': return git(info.mainRoot, ['worktree', 'prune']);
     default: return { ok: false, err: `unknown operation ${name}` };
   }
