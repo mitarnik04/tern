@@ -1523,6 +1523,7 @@ body.paused #bg-layer *, body.paused #bg-layer { animation-play-state: paused !i
    opacity, so the state itself stays readable. */
 .wv-item.removing { background: none; border-color: var(--faint); }
 .wv-item.removing :is(.wv-name, .wv-branch), .gv-br.removing :is(.gv-brname, .gv-bricon) { color: var(--muted); }
+.wv-item.removing .wv-actions { visibility: hidden; } /* keeps its room, so the state column stays in line */
 .wv-icon { width: 34px; height: 34px; flex: none; display: grid; place-items: center; border-radius: 9px; background: var(--faint); color: var(--muted); }
 .wv-item.main .wv-icon { background: var(--accent-soft); color: var(--accent); }
 .wv-icon .icon { width: 17px; height: 17px; }
