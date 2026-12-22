@@ -1282,11 +1282,11 @@ class WorktreesView extends ViewBase {
             ${w.subject ? `<div class="wv-last"><span class="wv-subject">${esc(w.subject)}</span><span>${esc(ago(w.date))}</span></div>` : ''}
           </div>
           <div class="wv-actions">
-            ${missing || removing ? '' : `
+            ${missing ? '' : `
               <button class="icon-btn" data-act="shell" title="${esc(t('wv.shell'))}">${icon('terminal')}</button>
               <button class="icon-btn" data-act="agent" title="${esc(t('wv.agent', { agent: agentName() }))}">${icon(kindIcon(defaultAgent()))}</button>
               <button class="icon-btn" data-act="explorer" title="${esc(t('wv.explorer'))}">${icon('folder')}</button>`}
-            ${w.main || removing ? '' : `<button class="icon-btn danger" data-act="delete" title="${esc(t('wv.delete'))}">${icon('trash')}</button>`}
+            ${w.main ? '' : `<button class="icon-btn danger" data-act="delete" title="${esc(t('wv.delete'))}">${icon('trash')}</button>`}
           </div>
         </div>`;
     }).join('') + (this.list.length <= 1 ? `<p class="gv-empty">${esc(t('wv.none'))}</p>` : '');
