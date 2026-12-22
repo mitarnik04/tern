@@ -644,7 +644,7 @@ function handleAgentEvent(tab, json) {
     case 'idle_prompt':
       flagAttention(tab, note(tab, 'note.waiting'));
       break;
-    case 'session': // the conversation's id, at the start and after /clear or /resume
+    case 'session': // the conversation's id, with every message and after /clear or /resume
       if (/^[0-9a-f-]{36}$/i.test(ev.id || '')) { tab.sessionId = ev.id; saveKept(); }
       break;
     default: // session_start, tool_complete, …: nothing to show

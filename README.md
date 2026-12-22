@@ -77,6 +77,13 @@ the open tab too, unless you turn off *Status on the active tab too*.
 | Ctrl+C (with selection) / Ctrl+V | Copy / paste |
 | F12 | DevTools |
 
+## Keeping sessions
+
+Sessions end with Tern, unless you keep them: right-click a session, **Keep after restart**. The next time Tern starts,
+it is back in the sidebar with its name, color and folder, and starts when you open it. Claude Code and OpenCode go on
+with the same conversation; a shell starts anew in the folder it was in, without its old output. Closing a session, or
+**Stop keeping**, ends it.
+
 ## Custom themes
 
 Own themes are JSON files in `%APPDATA%\Tern\themes`. You don't have to write them by hand: in **Settings → Theme**,

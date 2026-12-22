@@ -323,8 +323,8 @@ function writeOpencodeTheme(t) {
 // report working / done / needs permission as OSC 777 (handleAgentEvent in the renderer). Claude passes a hook's
 // "terminalSequence" output to the terminal. Nothing is installed into Claude's own settings.
 const CLAUDE_HOOKS = path.join(app.getPath('userData'), 'claude-status.json');
-// Another hook reports the id of the conversation, at the start and after /clear or /resume, so a kept session can
-// go on with it. Claude has it in the hook's environment; a batch file puts it in without starting a whole
+// Another hook reports the id of the conversation, so a kept session can go on with it: with every message, as Claude
+// drops the report of its very first start, and after /clear or /resume. Claude has it in the hook's environment; a batch file puts it in without starting a whole
 // PowerShell (args: run directly, not through a shell).
 const CLAUDE_SESSION_HOOK = path.join(app.getPath('userData'), 'claude-session.cmd');
 function claudeStatusArgs() {
@@ -333,13 +333,14 @@ function claudeStatusArgs() {
     // echo with single quotes prints the JSON unchanged in Git Bash and in PowerShell
     return { ...(matcher && { matcher }), hooks: [{ type: 'command', command: `echo '${JSON.stringify({ terminalSequence: seq })}'` }] };
   };
+  const sessionHook = { hooks: [{ type: 'command', command: 'cmd.exe', args: ['/d', '/c', CLAUDE_SESSION_HOOK] }] };
   const hooks = {
-    UserPromptSubmit: [hook('prompt_submit')],
+    UserPromptSubmit: [hook('prompt_submit'), sessionHook],
     Stop: [hook('stop')],
     StopFailure: [hook('stop_failure')],
     PermissionRequest: [hook('permission_request')],
     Notification: [hook('idle_prompt', 'idle_prompt')],
-    SessionStart: [{ hooks: [{ type: 'command', command: 'cmd.exe', args: ['/d', '/c', CLAUDE_SESSION_HOOK] }] }],
+    SessionStart: [sessionHook],
   };
   try {
     const seq = `\x1b]777;notify;tern;${JSON.stringify({ v: 1, agent: 'claude', event: 'session', id: '%CLAUDE_CODE_SESSION_ID%' })}\x07`;

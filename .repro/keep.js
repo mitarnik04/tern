@@ -27,9 +27,9 @@ const check=(n,ok,x='')=>log(`[keep] ${ok?'PASS':'FAIL'} ${n} ${x}`);const J=JSO
  let a=await start();
  const open=async(n,kind,w)=>{await a.ev(`(openTab({cwd:${J(m)},kind:'${kind}'}).then(t=>t.mark='${n}'),1)`);await sleep(w)};
  await open('claude','claude',12000);
+ await type(a,T('claude'),'PING1');
  const id1=await a.ev(`${T('claude')}.sessionId`);check('Claude reports its id',/^[0-9a-f-]{36}$/.test(id1||''),id1);
- if(!id1)log('   screen:',await screen(a,T('claude')));
- await type(a,T('claude'),'PING1');await type(a,T('claude'),'/clear',4000);await type(a,T('claude'),'PING2');
+await type(a,T('claude'),'/clear',4000);await type(a,T('claude'),'PING2');
  const id2=await a.ev(`${T('claude')}.sessionId`);check('new id after /clear',/^[0-9a-f-]{36}$/.test(id2||'')&&id2!==id1,id2);
  await open('other','claude',8000);await type(a,T('other'),'PING7',3000);
  await open('oc','opencode',12000);await type(a,T('oc'),'PING4',8000);
@@ -53,7 +53,7 @@ const check=(n,ok,x='')=>log(`[keep] ${ok?'PASS':'FAIL'} ${n} ${x}`);const J=JSO
  fs.appendFileSync(mlog,'--- second run\n');
  await click('claude');await sleep(12000);log('   claude screen:',await screen(a,K2('claude')));await type(a,K2('claude'),'PING3');
  await click('opencode');await sleep(12000);await type(a,K2('opencode'),'PING5',8000);log('   opencode screen:',(await screen(a,K2('opencode'))).slice(-350));
- const l2=fs.readFileSync(mlog,'utf8').split('--- second run')[1];log('   api:',l2.replace(/\n/g,' ; ').slice(0,900));
+ check('status still works',await a.ev(`!${K2('claude')}.busy&&${K2('claude')}.done`));const l2=fs.readFileSync(mlog,'utf8').split('--- second run')[1];log('   api:',l2.replace(/\n/g,' ; ').slice(0,900));
  check('Claude goes on with its conversation',l2.split('\n').some(l=>l.includes('PING2')&&l.includes('PING3')&&!l.includes('PING1')));
  check('OpenCode goes on with its conversation',l2.split('\n').some(l=>l.includes('PING4')&&l.includes('PING5')));
  check('same Claude id',await a.ev(`${K2('claude')}.sessionId`)===id2);
@@ -65,6 +65,6 @@ const check=(n,ok,x='')=>log(`[keep] ${ok?'PASS':'FAIL'} ${n} ${x}`);const J=JSO
  const c=JSON.parse(fs.readFileSync(path.join(prof,'config.json')));c.keptSessions=[{...c.keptSessions[0],cwd:m+'-gone'},{...c.keptSessions[0],sessionId:'00000000-0000-4000-8000-000000000000',name:'',title:'Old task'}];fs.writeFileSync(path.join(prof,'config.json'),J(c));
  a=await start();await a.ev(`(activateTab(state.tabs[0].id),1)`);check('missing folder: asks',await a.until(`!!document.querySelector('.gv-dialog')`,5000));
  await a.ev(`(document.querySelector('.gv-dialog .danger').click(),1)`);await sleep(400);check('removed on request',await a.ev(`state.tabs.length===1&&state.config.keptSessions.length===1`));
- await a.ev(`(activateTab(state.tabs[0].id),1)`);await sleep(12000);check('unknown conversation: starts a new one',await a.ev(`!!state.tabs[0].sessionId&&!state.tabs[0].sessionId.startsWith('00000000')&&!state.tabs[0].shellTookOver`));
+ await a.ev(`(activateTab(state.tabs[0].id),1)`);await sleep(12000);await type(a,'state.tabs[0]','PING9');check('unknown conversation: starts a new one',await a.ev(`!!state.tabs[0].sessionId&&!state.tabs[0].sessionId.startsWith('00000000')&&!state.tabs[0].shellTookOver`));
  await a.quit();mock.kill();process.exit(0);
 })().catch(e=>{log('[keep] FAIL crashed '+e.stack.replace(/\n/g,' '));process.exit(1)});
