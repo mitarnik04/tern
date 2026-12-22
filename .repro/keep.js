@@ -1,0 +1,70 @@
+const {spawn,execFileSync,execSync}=require('child_process');const fs=require('fs'),path=require('path'),os=require('os');
+const out=process.env.OUT;const log=(...a)=>fs.appendFileSync(out,a.join(' ')+'\n');const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const check=(n,ok,x='')=>log(`[keep] ${ok?'PASS':'FAIL'} ${n} ${x}`);const J=JSON.stringify;
+(async()=>{
+ const base=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'ternkeep-')));const m=path.join(base,'shop api');fs.mkdirSync(path.join(m,'sub'),{recursive:true});
+ execFileSync('git',['init','-q','-b','main',m]);fs.writeFileSync(m+'/a.txt','a');execFileSync('git',['add','.'],{cwd:m});execFileSync('git',['-c','user.name=x','-c','user.email=x@x','commit','-qm','i'],{cwd:m});
+ const K='sk-ant-api03-test-test-test-test-test';
+ fs.writeFileSync(path.join(os.homedir(),'.claude.json'),J({hasCompletedOnboarding:true,theme:'dark',numStartups:5,customApiKeyResponses:{approved:[K.slice(-20)],rejected:[]},projects:{[m.replace(/\\/g,'/')]:{hasTrustDialogAccepted:true,hasCompletedProjectOnboarding:true},[m]:{hasTrustDialogAccepted:true,hasCompletedProjectOnboarding:true}}}));
+ const mlog=path.join(base,'mock.log');const mock=spawn(process.execPath,['.repro/mock.js'],{env:{...process.env,LOG:mlog},stdio:'ignore'});
+ const prof=path.join(base,'profile');fs.mkdirSync(prof);fs.writeFileSync(path.join(prof,'config.json'),J({language:'en',agents:['claude','opencode'],opencodeCommand:'opencode2',fontV2:true,fontSizeV2:true}));
+ const cfg={provider:{mock:{npm:'@ai-sdk/openai-compatible',name:'Mock',options:{baseURL:'http://127.0.0.1:8123/v1',apiKey:'x'},models:{m:{name:'M'}}}},model:'mock/m',small_model:'mock/m'};
+ const env={...process.env,ANTHROPIC_BASE_URL:'http://127.0.0.1:8123',ANTHROPIC_API_KEY:K,DISABLE_AUTOUPDATER:'1',OPENCODE_CONFIG_CONTENT:J(cfg),OPENCODE_DISABLE_AUTOUPDATE:'1'};
+ async function start(){
+  const app=spawn('node_modules/electron/dist/electron.exe',['.','--user-data-dir='+prof,'--remote-debugging-port=9333'],{stdio:'ignore',env});
+  let ws;for(let i=0;i<80&&!ws;i++){await sleep(500);try{const l=await(await fetch('http://127.0.0.1:9333/json')).json();const p=l.find(x=>x.type==='page');if(p)ws=new WebSocket(p.webSocketDebuggerUrl)}catch{}}
+  await new Promise(r=>ws.onopen=r);let id=0;const P=new Map(),errs=[];ws.onmessage=e=>{const d=JSON.parse(e.data);if(d.id)P.get(d.id)(d);else if(d.method==='Runtime.exceptionThrown')errs.push(d.params.exceptionDetails.exception?.description)};
+  const send=(method,params={})=>new Promise(r=>{P.set(++id,r);ws.send(J({id,method,params}))});
+  const ev=async x=>{const r=await send('Runtime.evaluate',{expression:`new Promise((a,b)=>Promise.resolve((async()=>(${x}))()).then(a,b))`,awaitPromise:true,returnByValue:true});if(r.result.exceptionDetails)throw Error(J(r.result.exceptionDetails).slice(0,500));return r.result.result.value};
+  const until=async(x,ms=30000)=>{const t=Date.now();while(Date.now()-t<ms){if(await ev(x))return true;await sleep(200)}return false};
+  await send('Runtime.enable');await sleep(4000);
+  const quit=async()=>{const done=new Promise(r=>app.once('exit',r));ev('(window.close(),1)').catch(()=>{});await Promise.race([done,sleep(15000)]);await sleep(1000)};
+  return {ev,until,errs,quit,app};
+ }
+ const T=n=>`state.tabs.find(x=>x.mark===${J(n)})`;
+ const type=async(a,tab,s,w=6000)=>{await a.ev(`(api.writePty(${tab}.ptyId,${J(s)}),1)`);await sleep(1200);await a.ev(`(api.writePty(${tab}.ptyId,'\\r'),1)`);await sleep(w)};
+ const screen=(a,tab)=>a.ev(`((()=>{const b=${tab}.term.buffer.active;let s='';for(let i=0;i<b.length;i++)s+=(b.getLine(i)?.translateToString(true)||'')+'\\n';return s.replace(/\\s*\\n+\\s*/g,' / ').slice(-700)})())`);
+ let a=await start();
+ const open=async(n,kind,w)=>{await a.ev(`(openTab({cwd:${J(m)},kind:'${kind}'}).then(t=>t.mark='${n}'),1)`);await sleep(w)};
+ await open('claude','claude',12000);
+ const id1=await a.ev(`${T('claude')}.sessionId`);check('Claude reports its id',/^[0-9a-f-]{36}$/.test(id1||''),id1);
+ if(!id1)log('   screen:',await screen(a,T('claude')));
+ await type(a,T('claude'),'PING1');await type(a,T('claude'),'/clear',4000);await type(a,T('claude'),'PING2');
+ const id2=await a.ev(`${T('claude')}.sessionId`);check('new id after /clear',/^[0-9a-f-]{36}$/.test(id2||'')&&id2!==id1,id2);
+ await open('other','claude',8000);await type(a,T('other'),'PING7',3000);
+ await open('oc','opencode',12000);await type(a,T('oc'),'PING4',8000);
+ log('   opencode title:',await a.ev(`${T('oc')}.title`));if(!(await a.ev(`agentTask(${T('oc')})`)))log('   screen:',await screen(a,T('oc')));
+ await open('sh','shell',5000);await type(a,T('sh'),'cd sub',2500);
+ await a.ev(`(openRepoView('git',${J(m)}).then(t=>t.mark='git'),1)`);await sleep(3000);
+ check('nothing is kept unasked',await a.ev(`state.config.keptSessions.length===0`));
+ // through the context menu, as a user does
+ const keep=async n=>{await a.ev(`((()=>{const r=document.querySelector('[data-id="'+${T(n)}.id+'"]');const b=r.getBoundingClientRect();r.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:b.left+20,clientY:b.top+10}));[...document.querySelectorAll('#ctxmenu .ctx-item')].find(x=>x.textContent.includes('Keep after restart')).click()})(),1)`);await sleep(300)};
+ for(const n of ['claude','oc','sh','git'])await keep(n);
+ await a.ev(`(${T('claude')}.color='blue',${T('claude')}.customName='My task',createGroup({withTab:${T('sh')}.id,rename:false}),renderTabs(),1)`);
+ check('OpenCode session found',await a.until(`!!${T('oc')}.sessionId`,20000),await a.ev(`${T('oc')}.sessionId`));
+ check('four kept',await a.ev(`state.config.keptSessions.length`)===4);check('no page errors 1',!a.errs.length,a.errs.join('|').slice(0,300));
+ await a.quit();
+ const saved=JSON.parse(fs.readFileSync(path.join(prof,'config.json'))).keptSessions;log('   saved:',J(saved));check('on disk after quitting',saved.length===4&&saved.every(s=>s.kind!=='claude'||s.sessionId===id2));
+ a=await start();
+ check('four rows are back, asleep',await a.ev(`state.tabs.length===4&&state.tabs.every(x=>x.asleep&&!x.ptyId)&&document.querySelectorAll('.tab-item.asleep').length===4`),await a.ev(`state.tabs.map(tabTitle).join(' | ')`));
+ check('start page shows',await a.ev(`!document.querySelector('#welcome').classList.contains('hidden')`));
+ check('name, color, folder',await a.ev(`((()=>{const c=state.tabs.find(x=>x.kind==='claude'),g=state.layout.find(e=>e.type==='group');return c.customName==='My task'&&c.color==='blue'&&g&&g.tabs.length===1&&tabById(g.tabs[0]).kind==='shell'})())`));
+ const K2=k=>`state.tabs.find(x=>x.kind==='${k}')`;const click=k=>a.ev(`(activateTab(${K2(k)}.id),1)`);
+ fs.appendFileSync(mlog,'--- second run\n');
+ await click('claude');await sleep(12000);log('   claude screen:',await screen(a,K2('claude')));await type(a,K2('claude'),'PING3');
+ await click('opencode');await sleep(12000);await type(a,K2('opencode'),'PING5',8000);log('   opencode screen:',(await screen(a,K2('opencode'))).slice(-350));
+ const l2=fs.readFileSync(mlog,'utf8').split('--- second run')[1];log('   api:',l2.replace(/\n/g,' ; ').slice(0,900));
+ check('Claude goes on with its conversation',l2.split('\n').some(l=>l.includes('PING2')&&l.includes('PING3')&&!l.includes('PING1')));
+ check('OpenCode goes on with its conversation',l2.split('\n').some(l=>l.includes('PING4')&&l.includes('PING5')));
+ check('same Claude id',await a.ev(`${K2('claude')}.sessionId`)===id2);
+ await click('shell');await sleep(4000);check('shell in its last folder',(await a.ev(`${K2('shell')}.cwd`)).toLowerCase()===path.join(m,'sub').toLowerCase());
+ await click('git');check('Git view loads',await a.until(`!!document.querySelector('.view-wrap.active')&&!${K2('git')}.controller.loading`,10000));
+ await a.ev(`(setKeep(${K2('shell')},false),closeTab(${K2('git')}.id),1)`);await sleep(500);check('unkept and closed ones go',await a.ev(`state.config.keptSessions.length`)===2);
+ check('no page errors 2',!a.errs.length,a.errs.join('|').slice(0,300));await a.quit();
+ // folder gone
+ const c=JSON.parse(fs.readFileSync(path.join(prof,'config.json')));c.keptSessions=[{...c.keptSessions[0],cwd:m+'-gone'},{...c.keptSessions[0],sessionId:'00000000-0000-4000-8000-000000000000',name:'',title:'Old task'}];fs.writeFileSync(path.join(prof,'config.json'),J(c));
+ a=await start();await a.ev(`(activateTab(state.tabs[0].id),1)`);check('missing folder: asks',await a.until(`!!document.querySelector('.gv-dialog')`,5000));
+ await a.ev(`(document.querySelector('.gv-dialog .danger').click(),1)`);await sleep(400);check('removed on request',await a.ev(`state.tabs.length===1&&state.config.keptSessions.length===1`));
+ await a.ev(`(activateTab(state.tabs[0].id),1)`);await sleep(12000);check('unknown conversation: starts a new one',await a.ev(`!!state.tabs[0].sessionId&&!state.tabs[0].sessionId.startsWith('00000000')&&!state.tabs[0].shellTookOver`));
+ await a.quit();mock.kill();process.exit(0);
+})().catch(e=>{log('[keep] FAIL crashed '+e.stack.replace(/\n/g,' '));process.exit(1)});

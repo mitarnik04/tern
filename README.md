@@ -72,7 +72,7 @@ the open tab too, unless you turn off *Status on the active tab too*.
 | Ctrl+Tab / Ctrl+1…9 | Switch session |
 | Ctrl+Shift+B | Toggle sidebar |
 | Ctrl+, | Settings |
-| Ctrl+= / Ctrl+- / Ctrl+0 | Font size |
+| Ctrl+= / Ctrl+- / Ctrl+0 | Font size, separately for terminals and for Git and Worktrees |
 | Shift+Enter | New line in the agent's prompt |
 | Ctrl+C (with selection) / Ctrl+V | Copy / paste |
 | F12 | DevTools |
@@ -83,6 +83,9 @@ Own themes are JSON files in `%APPDATA%\Tern\themes`. You don't have to write th
 click **Create a theme with …** to start your agent in that folder and describe the mood, or say "like Dusk, but
 with a green accent". The folder holds a guide (`AGENTS.md`) and the built-in themes as templates (`builtin/`),
 so the agent knows the format. Every saved change shows up in Tern right away.
+
+The status marks in the sidebar follow the theme's colors. A theme can also color each one on its own, e.g. a green
+dot and a blue check mark: just ask the agent, or add `"status": { "unseen": "#7fc49a", "done": "#79b4ea" }` yourself.
 
 Settings are stored in `%APPDATA%\Tern\config.json`.
 

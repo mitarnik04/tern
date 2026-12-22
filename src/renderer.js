@@ -48,7 +48,7 @@ async function setConfig(patch) {
 
 // Settings a tab can put back to their defaults; its button is off while they all are.
 const RESETS = {
-  terminal: ['fontFamily', 'fontSize', 'cursorStyle', 'shell', 'prettyPrompt'],
+  terminal: ['fontFamily', 'fontSize', 'viewFontSize', 'cursorStyle', 'shell', 'prettyPrompt'],
   appearance: ['theme', 'opacity', 'material', 'background', 'bgImageDim', 'bgImageBlur'], // a chosen image stays
 };
 function refreshResets() {
@@ -85,13 +85,15 @@ function applyTheme() {
   root.setProperty('--green', t.ansi[2]);
   root.setProperty('--yellow', t.ansi[3]);
   root.setProperty('--red', t.ansi[1]);
+  // own colors for single status marks; an empty value removes the property, and the mark's default applies
+  for (const k of ['working', 'waiting', 'unseen', 'done', 'failed', 'output', 'exited']) root.setProperty('--st-' + k, t.status?.[k] || '');
   // syntax colors in the diff view; the ANSI palette is checked for contrast against bg
   root.setProperty('--syn-kw', t.ansi[5]);
   root.setProperty('--syn-str', t.ansi[3]);
   root.setProperty('--syn-num', t.ansi[6]);
   root.setProperty('--syn-name', t.ansi[4]);
   root.setProperty('--mono', `"${state.config.fontFamily}", Hack, "Cascadia Mono", Consolas, monospace`);
-  applyTermSize();
+  applyViewSize();
   root.setProperty('--sidebar-w', state.config.sidebarWidth + 'px');
   document.body.classList.toggle('sidebar-collapsed', !!state.config.sidebarCollapsed);
   document.body.classList.toggle('no-pulse', state.config.statusPulse === false);
@@ -231,7 +233,7 @@ function applyGrid() {
 }
 
 function watchScale() {
-  matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener('change', () => { applyGrid(); applyTermSize(); watchScale(); }, { once: true });
+  matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener('change', () => { applyGrid(); applyViewSize(); watchScale(); }, { once: true });
 }
 
 function termOptions() {
@@ -974,21 +976,35 @@ document.addEventListener('keydown', (e) => {
   if (action) { e.preventDefault(); action(); }
 });
 
-// the diff view reads code in the terminal's font size, as Warp does
-function applyTermSize() {
-  const root = document.documentElement.style, size = state.config.fontSize, dpr = window.devicePixelRatio;
-  root.setProperty('--term-size', size + 'px');
+// Git and Worktrees sessions have a size of their own. The whole view is zoomed, so rows, icons and text keep their
+// proportions; it is laid out for diff code at 16 px.
+function applyViewSize() {
+  const root = document.documentElement.style, size = state.config.viewFontSize, dpr = window.devicePixelRatio;
+  const zoom = size / 16;
+  root.setProperty('--view-zoom', zoom);
   // Warp's 1.4 × the size, rounded to whole screen pixels: with a fraction (16 px at 100 %: 22.4) the rows
   // come out 22 and 23 pixels high in turn
-  root.setProperty('--diff-line', Math.round(1.4 * size * dpr) / dpr + 'px');
+  root.setProperty('--diff-line', Math.round(1.4 * size * dpr) / dpr / zoom + 'px');
 }
 
-function changeFontSize(delta) {
-  const size = delta === 0 ? 16 : Math.min(28, Math.max(9, state.config.fontSize + delta));
-  setConfig({ fontSize: size });
-  applyTermSize();
-  for (const tab of state.tabs) if (tab.term) { tab.term.options.fontSize = size; scheduleFit(tab); }
+const clampSize = (n) => Math.min(28, Math.max(9, n || 16));
+
+function setFontSize(fontSize) {
+  setConfig({ fontSize });
+  for (const tab of state.tabs) if (tab.term) { tab.term.options.fontSize = fontSize; scheduleFit(tab); }
   applyGrid();
+}
+
+function setViewFontSize(viewFontSize) {
+  setConfig({ viewFontSize });
+  applyViewSize();
+}
+
+// Ctrl+= / Ctrl+- / Ctrl+0 change the size of the kind of session that is open
+function changeFontSize(delta) {
+  const view = !!activeTab()?.view;
+  const size = delta === 0 ? 16 : clampSize(state.config[view ? 'viewFontSize' : 'fontSize'] + delta);
+  if (view) setViewFontSize(size); else setFontSize(size);
 }
 
 function toggleSidebar() {
@@ -2204,6 +2220,7 @@ function openSettings(tab) {
   $('#set-material').value = c.material;
   renderFontPick(c.fontFamily);
   $('#set-font-size').value = c.fontSize;
+  $('#set-view-font-size').value = c.viewFontSize;
   $('#set-cursor').value = c.cursorStyle;
   $('#set-shell').value = c.shell;
   renderAgentSettings();
@@ -2349,11 +2366,12 @@ function bindSettings() {
     else renderFontPick(state.config.fontFamily);
   });
   $('#set-font-size').addEventListener('change', (e) => {
-    const fontSize = Math.min(28, Math.max(9, Number(e.target.value) || 16));
-    setConfig({ fontSize });
-    applyTermSize();
-    applyTermOption('fontSize', fontSize);
-    applyGrid();
+    e.target.value = clampSize(Number(e.target.value));
+    setFontSize(Number(e.target.value));
+  });
+  $('#set-view-font-size').addEventListener('change', (e) => {
+    e.target.value = clampSize(Number(e.target.value));
+    setViewFontSize(Number(e.target.value));
   });
   $('#set-cursor').addEventListener('change', (e) => { setConfig({ cursorStyle: e.target.value }); applyTermOption('cursorStyle', e.target.value); });
   $('#set-shell').addEventListener('change', (e) => setConfig({ shell: e.target.value }));
@@ -2378,6 +2396,7 @@ function bindSettings() {
     const d = state.defaults;
     applyFont(d.fontFamily);
     setControl('#set-font-size', 'value', d.fontSize);
+    setControl('#set-view-font-size', 'value', d.viewFontSize);
     setControl('#set-cursor', 'value', d.cursorStyle);
     setControl('#set-shell', 'value', d.shell);
     setControl('#set-pretty-prompt', 'checked', d.prettyPrompt);

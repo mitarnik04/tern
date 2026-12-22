@@ -294,17 +294,18 @@ body.sidebar-collapsed #sidebar-resizer { display: none; }
 /* state mark, trailing; same 16px box for every state so rows never shift. Placed from the top, not centered:
    the two text lines are 31px high, and centering put the mark on half a pixel, which blurred the badges */
 .tab-status { flex: none; width: 16px; height: 16px; display: grid; place-items: center; align-self: flex-start; margin-top: 7px; }
+/* --st-*: set only when the theme gives that mark a color of its own */
 .st { display: grid; place-items: center; }
 .st .icon { width: 14px; height: 14px; stroke-width: 2.6; }
-.st.done { color: var(--green); }
-.st.exited { color: var(--muted); }
+.st.done { color: var(--st-done, var(--green)); }
+.st.exited { color: var(--st-exited, var(--muted)); }
 /* news not looked at yet: plain shapes in the state's color (SHAPES in renderer.js) */
 .st.shape svg { display: block; width: 16px; height: 16px; fill: currentColor; }
 .st.shape .o { fill: none; stroke: currentColor; stroke-width: 1.5; }
-.st.waiting { color: var(--yellow); animation: st-pulse 1.6s cubic-bezier(0.16, 1, 0.3, 1) 2; }
-.st.failed { color: var(--red); }
-.st.unseen { color: var(--green); }
-.st.activity { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+.st.waiting { color: var(--st-waiting, var(--yellow)); animation: st-pulse 1.6s cubic-bezier(0.16, 1, 0.3, 1) 2; }
+.st.failed { color: var(--st-failed, var(--red)); }
+.st.unseen { color: var(--st-unseen, var(--green)); }
+.st.activity { width: 6px; height: 6px; border-radius: 50%; background: var(--st-output, var(--muted)); }
 @keyframes st-pulse { 50% { transform: scale(1.3); opacity: 0.6; } }
 @media (prefers-reduced-motion: reduce) { .st.waiting { animation: none; } }
 body.no-pulse .st.waiting { animation: none; }
@@ -318,7 +319,12 @@ body.no-pulse .st.waiting { animation: none; }
 }
 /* slower rather than still: a still ring looks like a program that hangs */
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }
+<<<<<<< HEAD
 .tab-item.claude .spinner { border-top-color: var(--claude); }
+=======
+.st.busy .spinner { border-top-color: var(--st-working, var(--accent)); }
+.tab-item.claude .spinner { border-top-color: var(--st-working, var(--claude)); }
+>>>>>>> master
 @keyframes spin { to { transform: rotate(360deg); } }
 .tab-close { display: none; width: 22px; height: 22px; margin: -3px -3px -3px 0; }
 .tab-item:hover .tab-close { display: grid; }
@@ -1205,7 +1211,7 @@ body.paused #bg-layer *, body.paused #bg-layer { animation-play-state: paused !i
 .tool-chip:hover .icon { color: var(--accent); }
 .tool-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-.view-wrap { user-select: none; font-size: var(--text-md); }
+.view-wrap { zoom: var(--view-zoom, 1); user-select: none; font-size: var(--text-md); }
 .view-wrap.active { display: flex; }
 .view-wrap .icon-btn:disabled { opacity: 0.35; cursor: default; background: none; }
 .view-wrap .icon-btn.danger:hover { color: var(--red); }
@@ -1476,7 +1482,7 @@ body.paused #bg-layer *, body.paused #bg-layer { animation-play-state: paused !i
 .gv-diffname b { color: var(--fg); font-weight: 600; }
 .gv-diffname .arrow { margin: 0 4px; }
 .gv-diffwrap { flex: 1; min-height: 0; display: flex; }
-.gv-diff { flex: 1; min-width: 0; overflow: auto; padding: 4px 0 16px; font: var(--term-size, 12.5px)/var(--diff-line, 1.4) var(--mono); user-select: text; }
+.gv-diff { flex: 1; min-width: 0; overflow: auto; padding: 4px 0 16px; font: 16px/var(--diff-line, 1.4) var(--mono); user-select: text; }
 .dl { display: flex; min-width: max-content; }
 .dl .ln { width: 52px; flex: none; padding-right: 12px; text-align: right; color: var(--muted); opacity: 0.55; user-select: none; font-variant-numeric: tabular-nums; }
 .dl .mk { width: 16px; flex: none; text-align: center; user-select: none; }

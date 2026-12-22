@@ -13,17 +13,11 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci && node node_modules/electron/install.js
+      - run: npm i -g @anthropic-ai/claude-code @opencode-ai/cli@beta
       - shell: pwsh
         run: |
-          $env:TERN = "$pwd"; $env:OUT = "$env:RUNNER_TEMP\out.txt"
-          git config --global --get core.longpaths
-          $p = Start-Process node_modules\electron\dist\electron.exe -ArgumentList '.repro\repro.js' -PassThru
-          if (-not $p.WaitForExit(400000)) { $p.Kill(); Write-Output 'TIMEOUT' }
-          $env:SHOTS = "$env:RUNNER_TEMP\shots"
-          node .repro\ui.js
+          $env:OUT = "$env:RUNNER_TEMP\out.txt"
+          $p = Start-Process node -ArgumentList '.repro\keep.js' -PassThru -NoNewWindow
+          if (-not $p.WaitForExit(480000)) { $p.Kill(); Write-Output 'TIMEOUT' }
           Get-Content $env:OUT
           exit 0
-      - run: npm run dist
-      - shell: bash
-        run: |
-          npx asar list dist/win-unpacked/resources/app.asar | grep -c delete-tree.js && echo "PASS packaged" || echo "FAIL packaged"
