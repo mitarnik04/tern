@@ -49,9 +49,41 @@ File name = theme id: lowercase, words joined with `-`, e.g. `nordsee-morgen.jso
 | `cursor` | no, default `accent` | Terminal cursor. |
 | `selection` | no | Background of selected text. Default: a mix of `bg` and `fg`. |
 | `ansi` | yes | The 16 terminal colors, in this order: black, red, green, yellow, blue, magenta, cyan, white, then the bright variants of the same eight. |
+| `status` | no | Own colors for single status marks in the sidebar, see below. |
 
 All colors are 6-digit hex (`#rrggbb`). A file that is invalid JSON or misses a required key is
 listed as broken in the picker, so check it parses.
+
+## Status marks
+
+Every session in the sidebar shows its state as a small mark. By default the marks follow `accent` and `ansi`,
+so the dot and the check mark, for example, are the same green. The optional `status` object gives single marks
+a color of their own. All keys are optional; a mark that is left out keeps its default:
+
+```json
+"status": {
+  "unseen": "#7fc49a",
+  "done": "#79b4ea"
+}
+```
+
+| Key | Mark | Users may call it | Meaning | Default |
+|---|---|---|---|---|
+| `working` | spinning ring | spinner, loading circle, "Ladekreis" | the agent is working | `accent` (Claude Code: Claude's orange) |
+| `waiting` | ring with a core | attention or question mark, "Rückfrage" | the agent needs an answer or a permission | yellow, `ansi` 3 |
+| `unseen` | filled dot | dot, "Punkt" | done, not looked at yet | green, `ansi` 2 |
+| `done` | check mark | check, tick, "Haken" | done and already looked at | green, `ansi` 2 |
+| `failed` | diamond | error mark, "Raute" | the agent stopped with an error | red, `ansi` 1 |
+| `output` | small dot | activity dot, "kleiner Punkt" | new output in a session in the background | muted `fg` |
+| `exited` | cross | x, "Kreuz" | the session's process has ended | muted `fg` |
+
+- When the user wants a mark in another color ("green dot, but a blue check"), set exactly those keys. Do not
+  change `ansi` or `accent` for it: that would recolor the terminal and the rest of the window too.
+- When nobody asked for it, leave `status` out, and mention in your closing message that the marks can be
+  colored one by one.
+- Colors are 6-digit hex. Anything else is ignored and the mark keeps its default, so check your spelling.
+- Aim for at least 3:1 contrast against `bg`, and keep `waiting` and `failed` easy to tell from the others:
+  they are the two that call for the user.
 
 ## Where the colors end up
 

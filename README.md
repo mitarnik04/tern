@@ -84,6 +84,9 @@ click **Create a theme with …** to start your agent in that folder and describ
 with a green accent". The folder holds a guide (`AGENTS.md`) and the built-in themes as templates (`builtin/`),
 so the agent knows the format. Every saved change shows up in Tern right away.
 
+The status marks in the sidebar follow the theme's colors. A theme can also color each one on its own, e.g. a green
+dot and a blue check mark: just ask the agent, or add `"status": { "unseen": "#7fc49a", "done": "#79b4ea" }` yourself.
+
 Settings are stored in `%APPDATA%\Tern\config.json`.
 
 ## Development

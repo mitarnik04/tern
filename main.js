@@ -736,6 +736,7 @@ ipcMain.on('open:explorer', (_e, dir) => shell.openPath(dir));
 // apply right away.
 const THEMES_DIR = path.join(app.getPath('userData'), 'themes');
 const HEX = /^#[0-9a-f]{6}$/i;
+const STATUS_MARKS = ['working', 'waiting', 'unseen', 'done', 'failed', 'output', 'exited']; // as in applyTheme (renderer.js)
 
 function ensureThemesDir() {
   fs.mkdirSync(THEMES_DIR, { recursive: true });
@@ -791,6 +792,8 @@ function readCustomThemes() {
         cursor: HEX.test(t.cursor) ? t.cursor : t.accent,
         selection: HEX.test(t.selection) ? t.selection : null,
         ansi: t.ansi,
+        // only the marks the theme names; the others keep following accent and ansi
+        status: Object.fromEntries(STATUS_MARKS.filter((k) => HEX.test(t.status?.[k])).map((k) => [k, t.status[k]])),
       });
     } catch { themes.push({ id, file, error: true }); }
   }

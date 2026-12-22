@@ -294,17 +294,18 @@ body.sidebar-collapsed #sidebar-resizer { display: none; }
 /* state mark, trailing; same 16px box for every state so rows never shift. Placed from the top, not centered:
    the two text lines are 31px high, and centering put the mark on half a pixel, which blurred the badges */
 .tab-status { flex: none; width: 16px; height: 16px; display: grid; place-items: center; align-self: flex-start; margin-top: 7px; }
+/* --st-*: set only when the theme gives that mark a color of its own */
 .st { display: grid; place-items: center; }
 .st .icon { width: 14px; height: 14px; stroke-width: 2.6; }
-.st.done { color: var(--green); }
-.st.exited { color: var(--muted); }
+.st.done { color: var(--st-done, var(--green)); }
+.st.exited { color: var(--st-exited, var(--muted)); }
 /* news not looked at yet: plain shapes in the state's color (SHAPES in renderer.js) */
 .st.shape svg { display: block; width: 16px; height: 16px; fill: currentColor; }
 .st.shape .o { fill: none; stroke: currentColor; stroke-width: 1.5; }
-.st.waiting { color: var(--yellow); animation: st-pulse 1.6s cubic-bezier(0.16, 1, 0.3, 1) 2; }
-.st.failed { color: var(--red); }
-.st.unseen { color: var(--green); }
-.st.activity { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+.st.waiting { color: var(--st-waiting, var(--yellow)); animation: st-pulse 1.6s cubic-bezier(0.16, 1, 0.3, 1) 2; }
+.st.failed { color: var(--st-failed, var(--red)); }
+.st.unseen { color: var(--st-unseen, var(--green)); }
+.st.activity { width: 6px; height: 6px; border-radius: 50%; background: var(--st-output, var(--muted)); }
 @keyframes st-pulse { 50% { transform: scale(1.3); opacity: 0.6; } }
 @media (prefers-reduced-motion: reduce) { .st.waiting { animation: none; } }
 body.no-pulse .st.waiting { animation: none; }
@@ -318,7 +319,8 @@ body.no-pulse .st.waiting { animation: none; }
 }
 /* slower rather than still: a still ring looks like a program that hangs */
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }
-.tab-item.claude .spinner { border-top-color: var(--claude); }
+.st.busy .spinner { border-top-color: var(--st-working, var(--accent)); }
+.tab-item.claude .spinner { border-top-color: var(--st-working, var(--claude)); }
 @keyframes spin { to { transform: rotate(360deg); } }
 .tab-close { display: none; width: 22px; height: 22px; margin: -3px -3px -3px 0; }
 .tab-item:hover .tab-close { display: grid; }

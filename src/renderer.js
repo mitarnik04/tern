@@ -85,6 +85,8 @@ function applyTheme() {
   root.setProperty('--green', t.ansi[2]);
   root.setProperty('--yellow', t.ansi[3]);
   root.setProperty('--red', t.ansi[1]);
+  // own colors for single status marks; an empty value removes the property, and the mark's default applies
+  for (const k of ['working', 'waiting', 'unseen', 'done', 'failed', 'output', 'exited']) root.setProperty('--st-' + k, t.status?.[k] || '');
   // syntax colors in the diff view; the ANSI palette is checked for contrast against bg
   root.setProperty('--syn-kw', t.ansi[5]);
   root.setProperty('--syn-str', t.ansi[3]);
