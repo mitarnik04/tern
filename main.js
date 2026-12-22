@@ -49,6 +49,7 @@ const DEFAULT_CONFIG = {
   material: 'acrylic',   // acrylic | mica | none
   fontFamily: 'Hack',    // Warp's terminal font, bundled in assets/fonts/hack
   fontSize: 16,
+  viewFontSize: 16,      // Git and Worktrees sessions: the size of code in the diff, the rest of the view in proportion
   cursorStyle: 'bar',
   shell: 'powershell',   // powershell | pwsh | cmd
   prettyPrompt: true,    // compact prompt with folder + git branch (PowerShell)

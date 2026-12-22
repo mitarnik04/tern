@@ -72,7 +72,7 @@ the open tab too, unless you turn off *Status on the active tab too*.
 | Ctrl+Tab / Ctrl+1…9 | Switch session |
 | Ctrl+Shift+B | Toggle sidebar |
 | Ctrl+, | Settings |
-| Ctrl+= / Ctrl+- / Ctrl+0 | Font size |
+| Ctrl+= / Ctrl+- / Ctrl+0 | Font size, separately for terminals and for Git and Worktrees |
 | Shift+Enter | New line in the agent's prompt |
 | Ctrl+C (with selection) / Ctrl+V | Copy / paste |
 | F12 | DevTools |
