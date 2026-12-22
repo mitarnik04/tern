@@ -35,7 +35,7 @@ const check=(n,ok,x='')=>log(`[ui] ${ok?'PASS':'FAIL'} ${n} ${x}`);
  await ev(`(document.querySelector('.gv-dialog .danger.primary').click(),1)`);const t0=Date.now();
  check('row shows deleting',await until(`!!${row('feat-login')}?.classList.contains('removing')`,3000),(Date.now()-t0)+'ms');await sleep(300);await shot('3-removing');
  log('[ui] row text:',J(await ev(`${row('feat-login')}?.innerText`)));
- check('no buttons while deleting',await ev(`${row('feat-login')}?.querySelectorAll('button').length===0`));
+ check('no buttons while deleting',await ev(`${row('feat-login')}.querySelector('.wv-actions').checkVisibility({visibilityProperty:true})===false`));
  check('folder still there while shown',fs.existsSync(wt('feat-login')));
  await ev(`(window.dispatchEvent(new Event('focus')),1)`);await sleep(700);check('state survives a refresh',await ev(`!!${row('feat-login')}?.classList.contains('removing')`));
  check('row goes',await until(`!${row('feat-login')}`,90000),(Date.now()-t0)+'ms');

@@ -23,5 +23,7 @@ jobs:
           node .repro\ui.js
           Get-Content $env:OUT
           exit 0
-      - uses: actions/upload-artifact@v4
-        with: { name: shots, path: '${{ runner.temp }}/shots', retention-days: 1 }
+      - run: npm run dist
+      - shell: bash
+        run: |
+          npx asar list dist/win-unpacked/resources/app.asar | grep -c delete-tree.js && echo "PASS packaged" || echo "FAIL packaged"
