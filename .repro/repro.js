@@ -6,7 +6,7 @@ process.on('unhandledRejection',e=>{log('UNHANDLED',e.stack);app.exit(1)}); proc
 app.whenReady().then(async()=>{
  const h={}; require(TERN+'/git-tools.js').register({handle:(n,f)=>h[n]=f,on(){}});
  const call=(n,...a)=>h[n](null,...a);
- const base=fs.mkdtempSync(path.join(os.tmpdir(),'ternwt-'));
+ const base=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'ternwt-')));
  const count=(d)=>{let n=0;const s=[d];while(s.length){const x=s.pop();let l;try{l=fs.readdirSync(x,{withFileTypes:true})}catch{continue}for(const e of l){n++;if(e.isDirectory())s.push(path.join(x,e.name))}}return n};
  const long='d'.repeat(60);
  const cases={

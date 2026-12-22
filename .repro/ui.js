@@ -44,7 +44,7 @@ const check=(n,ok,x='')=>log(`[ui] ${ok?'PASS':'FAIL'} ${n} ${x}`);
  const hold=spawn('cmd.exe',['/c','ping -n 60 127.0.0.1 >NUL'],{cwd:wt('fix-cart'),stdio:'ignore'});
  await ev(`(openRepoView('git',${J(m)}),1)`);const br=`[...document.querySelectorAll('.view-wrap.active .gv-br')].find(x=>x.dataset.branch==='fix/cart')`;
  await until(`!!document.querySelector('.view-wrap.active .gv-blist .gv-folder')`);
- await ev(`(state.tabs.find(x=>x.view==='git').controller.folders.set('local:fix/',true),state.tabs.find(x=>x.view==='git').controller.folders.set('local:feat/',true),state.tabs.find(x=>x.view==='git').controller.renderBranchList(),1)`);
+ await ev(`((()=>{const f=document.querySelector('.view-wrap.active .gv-filter');f.value='fix';f.dispatchEvent(new Event('input',{bubbles:true}))})(),1)`);await sleep(200);
  log('[ui] branch row:',await ev(`!!${br}`));
  const del=async()=>{await ev(`((()=>{const c=state.tabs.find(x=>x.view==='git').controller;c.deleteBranch(c.branchData.local.find(b=>b.name==='fix/cart'))})(),1)`);await until(`!!document.querySelector('.gv-dialog')`);await ev(`(document.querySelector('.gv-dialog .danger.primary').click(),1)`)};
  await del();check('branch row shows deleting',await until(`!!${br}?.classList.contains('removing')`,3000));await sleep(300);await shot('5-branch-removing');
