@@ -1,0 +1,22 @@
+name: worktree-repro (temporary)
+on:
+  push:
+    branches: ['claude/worktree-repro']
+permissions:
+  contents: read
+jobs:
+  win:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - shell: pwsh
+        run: |
+          $env:TERN = "$pwd"; $env:OUT = "$env:RUNNER_TEMP\out.txt"
+          git config --global --get core.longpaths
+          $p = Start-Process node_modules\electron\dist\electron.exe -ArgumentList '.repro\repro.js' -PassThru
+          if (-not $p.WaitForExit(400000)) { $p.Kill(); Write-Output 'TIMEOUT' }
+          Get-Content $env:OUT

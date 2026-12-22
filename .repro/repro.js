@@ -1,0 +1,36 @@
+// real Electron on Windows, calls git-tools.js through its IPC handlers
+const { app } = require('electron'); const path=require('path'),os=require('os');
+const fs=require('original-fs'); const {execFileSync,spawn}=require('child_process');
+const TERN=process.env.TERN; const log=(...a)=>fs.appendFileSync(process.env.OUT,a.join(' ')+'\n');
+process.on('unhandledRejection',e=>{log('UNHANDLED',e.stack);app.exit(1)}); process.on('uncaughtException',e=>{log('UNCAUGHT',e.stack);app.exit(1)});
+app.whenReady().then(async()=>{
+ const h={}; require(TERN+'/git-tools.js').register({handle:(n,f)=>h[n]=f,on(){}});
+ const call=(n,...a)=>h[n](null,...a);
+ const base=fs.mkdtempSync(path.join(os.tmpdir(),'ternwt-'));
+ const count=(d)=>{let n=0;const s=[d];while(s.length){const x=s.pop();let l;try{l=fs.readdirSync(x,{withFileTypes:true})}catch{continue}for(const e of l){n++;if(e.isDirectory())s.push(path.join(x,e.name))}}return n};
+ const long='d'.repeat(60);
+ const cases={
+  plain(){},
+  asar(w){const d=path.join(w,'node_modules/electron/dist/resources');fs.mkdirSync(d,{recursive:true});fs.copyFileSync(TERN+'/node_modules/electron/dist/resources/default_app.asar',d+'/default_app.asar')},
+  longpath(w){const d=path.join(w,'node_modules',long,long,long,long,long);fs.mkdirSync(d,{recursive:true});fs.writeFileSync(path.join(d,'f.js'),'x')},
+  longpath_asar(w){cases.asar(w);cases.longpath(w)},
+  readonly(w){const d=path.join(w,'node_modules/r');fs.mkdirSync(d,{recursive:true});fs.writeFileSync(d+'/f','x',{mode:0o444})},
+  junction(w,b){const t=path.join(b,'outside');fs.mkdirSync(t);fs.writeFileSync(t+'/keep.txt','keep');fs.mkdirSync(w+'/node_modules');fs.symlinkSync(t,path.join(w,'node_modules/link'),'junction');return()=>'outside kept: '+fs.existsSync(t+'/keep.txt')},
+  cwd_held(w){const p=spawn(process.env.ComSpec||'cmd.exe',['/c','ping -n 25 127.0.0.1 >NUL'],{cwd:w,stdio:'ignore'});return()=>{execFileSync('taskkill',['/pid',String(p.pid),'/t','/f']);return ''}},
+  cwd_released_2s(w){spawn(process.env.ComSpec||'cmd.exe',['/c','ping -n 3 127.0.0.1 >NUL'],{cwd:w,stdio:'ignore'})},
+ };
+ for (const [name,prep] of Object.entries(cases)) {
+  const b=path.join(base,name),m=path.join(b,'main'),w=path.join(b,'wt');
+  const g=(...a)=>execFileSync('git',['-c','user.name=x','-c','user.email=x@x',...a],{cwd:m,stdio:['ignore','pipe','ignore']});
+  fs.mkdirSync(m,{recursive:true}); execFileSync('git',['init','-q',m]); fs.writeFileSync(m+'/a.txt','a'); fs.writeFileSync(m+'/.gitignore','node_modules'); g('add','.'); g('commit','-qm','i'); g('worktree','add','-q','-b','feat',w);
+  for(let i=0;i<30;i++){fs.mkdirSync(w+'/src'+i);fs.writeFileSync(w+'/src'+i+'/f.txt','x')}
+  const after=prep(w,b); await new Promise(r=>setTimeout(r,500));
+  const listed=async()=>(await call('gitx:worktrees',m)).list.some(x=>!x.main);
+  const t=Date.now(); const r=await call('gitx:op',m,'removeWorktree',{path:w,force:true});
+  log(`[${name}] ok=${r.ok} ${Date.now()-t}ms folder=${fs.existsSync(w)} entries=${count(w)} stillListed=${await listed()} err=${JSON.stringify(r.err)}`);
+  if(!r.ok){ const d=await call('gitx:op',m,'deleteBranch',{name:'feat',force:true,worktree:await listed()?w:null}); log(`   then deleteBranch: ok=${d.ok} err=${JSON.stringify((d.err||'').slice(0,200))} folder=${fs.existsSync(w)}`); }
+  const note=after?.(); if(note)log('   '+note);
+  if(fs.existsSync(w)&&name==='cwd_held'){ await new Promise(r=>setTimeout(r,800)); const l=await listed(); const r2=l?await call('gitx:op',m,'removeWorktree',{path:w,force:true}):{ok:false,err:'no longer offered'}; log(`   retry after program ended: ok=${r2.ok} folder=${fs.existsSync(w)} err=${r2.err}`);}
+ }
+ app.exit(0);
+});
