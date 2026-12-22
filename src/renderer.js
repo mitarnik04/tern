@@ -264,19 +264,39 @@ function tabLabel(tab) {
 function tabTitle(tab) {
   if (tab.customName) return tab.customName;
   if (tab.view) return `${t(tab.view === 'git' ? 'gv.title' : 'gv.wtTitle')} · ${basename(tab.cwd)}`;
-  // Agents put their current task into the window title (Claude prefixes a status glyph);
-  // until there is one the title is just the program name, so fall back to the folder.
-  const task = (tab.title || '').replace(AGENTS[tab.kind]?.titlePrefix || /^/, '').replace(/^[^\p{L}\p{N}]+/u, '').trim();
-  if (isAgent(tab.kind) && task && !AGENTS[tab.kind].programTitle.test(task)) return task;
-  return basename(tab.cwd);
+  return agentTask(tab) || basename(tab.cwd);
+}
+
+// Agents put their current task into the window title (Claude prefixes a status glyph);
+// until there is one the title is just the program name, so fall back to the folder.
+function agentTask(tab) {
+  if (!isAgent(tab.kind)) return '';
+  const task = (tab.title || '').replace(AGENTS[tab.kind].titlePrefix || /^/, '').replace(/^[^\p{L}\p{N}]+/u, '').trim();
+  return AGENTS[tab.kind].programTitle.test(task) ? '' : task;
+}
+
+function newTab({ kind, view, cwd, agentArgs = '' }) {
+  const wrap = document.createElement('div');
+  wrap.className = view ? 'term-wrap view-wrap' : 'term-wrap';
+  $('#terminals').append(wrap);
+  return {
+    id: ++tabSeq, kind, view, agentArgs, cwd, startCwd: cwd, term: null, fit: null, wrap,
+    ptyId: null, title: '', customName: '', git: null,
+    busy: false, attention: false, activity: false, exited: false, lastNotify: 0, color: null,
+    keep: false, asleep: false, sessionId: null, // see "kept sessions"
+  };
 }
 
 async function openTab({ cwd, kind = 'shell', agentArgs = '' }) {
-  const id = ++tabSeq;
-  const wrap = document.createElement('div');
-  wrap.className = 'term-wrap';
-  $('#terminals').append(wrap);
+  const tab = newTab({ kind, cwd, agentArgs });
+  state.tabs.push(tab);
+  addToLayout(tab.id);
+  return startTerminal(tab);
+}
 
+// opens the tab's terminal and starts its program
+async function startTerminal(tab) {
+  const { id, wrap } = tab;
   const term = new Terminal(termOptions());
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
@@ -284,13 +304,7 @@ async function openTab({ cwd, kind = 'shell', agentArgs = '' }) {
   term.loadAddon(new Unicode11Addon.Unicode11Addon());
   term.unicode.activeVersion = '11';
 
-  const tab = {
-    id, kind, agentArgs, cwd, startCwd: cwd, term, fit, wrap,
-    ptyId: null, title: '', customName: '', git: null,
-    busy: false, attention: false, activity: false, exited: false, lastNotify: 0, color: null,
-  };
-  state.tabs.push(tab);
-  addToLayout(id);
+  Object.assign(tab, { term, fit });
   activateTab(id);
 
   term.open(wrap);
@@ -311,7 +325,11 @@ async function openTab({ cwd, kind = 'shell', agentArgs = '' }) {
   // shown name or the status changes.
   term.onTitleChange((title) => {
     const before = `${tabTitle(tab)}|${tab.busy}|${tab.done}`;
+    const old = tab.title, task = agentTask(tab);
     tab.title = cleanTitle(title);
+    if (tab.resumed && !agentTask(tab)) tab.title = old; // a resumed agent starts with its program name: the task stays
+    else tab.resumed = false;
+    if (agentTask(tab) !== task) findSessionId(tab);
     claudeTitleStatus(tab, title);
     if (`${tabTitle(tab)}|${tab.busy}|${tab.done}` !== before) renderTabs();
   });
@@ -351,19 +369,11 @@ async function openTab({ cwd, kind = 'shell', agentArgs = '' }) {
 }
 
 function openViewTab({ kind, cwd }) {
-  const id = ++tabSeq;
-  const wrap = document.createElement('div');
-  wrap.className = 'term-wrap view-wrap';
-  $('#terminals').append(wrap);
-  const tab = {
-    id, kind, view: kind, cwd, startCwd: cwd, term: null, wrap,
-    ptyId: null, title: '', customName: '', git: null,
-    busy: false, attention: false, activity: false, exited: false, lastNotify: 0, color: null,
-  };
+  const tab = newTab({ kind, view: kind, cwd });
   state.tabs.push(tab);
-  addToLayout(id);
+  addToLayout(tab.id);
   mountView(tab);
-  activateTab(id);
+  activateTab(tab.id);
   refreshGit(tab);
   return tab;
 }
@@ -491,6 +501,7 @@ function setWebgl(tab, on) {
 }
 
 function activateTab(id) {
+  if (tabById(id)?.asleep) { wakeTab(tabById(id)); return; }
   state.activeId = id;
   // a session in a collapsed folder opens it, whichever way it was reached, so its row can show it is the active one
   const folder = state.layout.find((e) => e.type === 'group' && e.collapsed && e.tabs.includes(id));
@@ -531,7 +542,8 @@ function closeTab(id) {
   syncRepoWatch();
   dismissToast(id);
   if (state.activeId === id) {
-    const next = state.tabs[idx] || state.tabs[idx - 1];
+    // the neighbor, but closing one session never starts a kept one that has not been opened yet
+    const next = state.tabs.slice(idx).find((x) => !x.asleep) || state.tabs.slice(0, idx).reverse().find((x) => !x.asleep);
     state.activeId = null;
     if (next) activateTab(next.id);
   }
@@ -541,9 +553,10 @@ function closeTab(id) {
 }
 
 function cycleTab(dir) {
-  if (!state.tabs.length) return;
-  const idx = state.tabs.findIndex((t) => t.id === state.activeId);
-  const next = state.tabs[(idx + dir + state.tabs.length) % state.tabs.length];
+  const tabs = state.tabs.filter((x) => !x.asleep); // passing through does not start kept sessions
+  if (!tabs.length) return;
+  const idx = tabs.findIndex((t) => t.id === state.activeId);
+  const next = tabs[(Math.max(idx, dir < 0 ? 0 : -1) + dir + tabs.length) % tabs.length];
   activateTab(next.id);
 }
 
@@ -631,6 +644,9 @@ function handleAgentEvent(tab, json) {
     case 'idle_prompt':
       flagAttention(tab, note(tab, 'note.waiting'));
       break;
+    case 'session': // the conversation's id, with every message and after /clear or /resume
+      if (/^[0-9a-f-]{36}$/i.test(ev.id || '')) { tab.sessionId = ev.id; saveKept(); }
+      break;
     default: // session_start, tool_complete, …: nothing to show
   }
 }
@@ -672,6 +688,7 @@ function handleOsc7501(tab, data) {
   else if (st !== 'idle') tab.done = false;
   if (st !== 'idle') tab.failed = st === 'error';
   if (wasBlocked && !tab.blocked) tab.attention = false; // answered: nothing left to look at
+  if (finished) findSessionId(tab);
   if (finished) flagAttention(tab, note(tab, 'note.done'));
   else if (st === 'error') flagAttention(tab, note(tab, 'note.failed'));
   else if (st === 'blocked') flagAttention(tab, note(tab, kind === 'permission' ? 'note.permission' : 'note.waiting'));
@@ -1018,7 +1035,7 @@ function toggleSidebar() {
 
 // ---------------------------------------------------------------- session list
 // Sidebar layout: top-level entries are single sessions or temporary folders holding sessions.
-// Nothing here is saved: sessions, folders and colors all end with the app.
+// Sessions, folders and colors end with the app, except for sessions the user keeps (see "kept sessions").
 
 const TAB_COLORS = [
   { id: 'red', ansi: 1 },
@@ -1067,6 +1084,109 @@ function pinGroup(group, pinned) {
   if (group.ruleId) updateRule(group.ruleId, { pinned });
   syncTabOrder();
   renderTabs();
+}
+
+// ---------------------------------------------------------------- kept sessions
+// A session kept from its context menu is there again after a restart, with its name, color and folder. It comes back
+// asleep: only its row, so any number of them costs nothing at the start. Opening it starts it, an agent with the
+// conversation it had. Closing a session ends its keeping too.
+
+let keptReady = false; // not before the saved ones are back: the empty list at the start would overwrite them
+let keptSaved = '';
+
+// called by renderTabs, so after everything that shows in the list; writes only what changed
+function saveKept() {
+  if (!keptReady) return;
+  const kept = state.tabs.filter((x) => x.keep).map((x) => {
+    const g = state.layout.find((e) => e.type === 'group' && e.tabs.includes(x.id));
+    return {
+      // an agent finds its conversation from the folder it was started in; a shell goes on where it was
+      kind: x.kind, view: !!x.view, cwd: isAgent(x.kind) ? x.startCwd : x.cwd, sessionId: x.sessionId,
+      name: x.customName, title: agentTask(x), color: x.color,
+      folder: g ? { id: g.id, name: g.name, ruleId: g.ruleId || null, collapsed: !!g.collapsed, pinned: !!g.pinned } : null,
+    };
+  });
+  const json = JSON.stringify(kept);
+  if (json === keptSaved) return;
+  keptSaved = json;
+  setConfig({ keptSessions: kept });
+}
+
+function restoreKept() {
+  const folders = new Map();
+  for (const s of state.config.keptSessions || []) {
+    if (!s.cwd || !(s.view ? VIEWS[s.kind] : s.kind === 'shell' || isAgent(s.kind))) continue;
+    const tab = newTab({ kind: s.kind, view: s.view ? s.kind : undefined, cwd: s.cwd });
+    Object.assign(tab, { keep: true, asleep: true, sessionId: s.sessionId || null, customName: s.name || '', title: s.title || '', color: s.color || null });
+    state.tabs.push(tab);
+    if (!s.folder) { state.layout.push({ type: 'tab', id: tab.id }); continue; }
+    let group = folders.get(s.folder.id);
+    if (!group) {
+      const rule = s.folder.ruleId && ruleById(s.folder.ruleId);
+      if (rule) group = groupForRule(rule);
+      else {
+        group = { type: 'group', id: ++groupSeq, name: s.folder.name, tabs: [], pinned: s.folder.pinned };
+        state.layout.push(group);
+      }
+      group.collapsed = s.folder.collapsed;
+      folders.set(s.folder.id, group);
+    }
+    group.tabs.push(tab.id);
+  }
+  syncTabOrder();
+  keptReady = true;
+}
+
+function setKeep(tab, keep) {
+  tab.keep = keep;
+  renderTabs();
+  findSessionId(tab);
+}
+
+async function wakeTab(tab) {
+  if (tab.waking) return;
+  tab.waking = true;
+  const res = await api.resumeSession({ kind: tab.kind, cwd: tab.cwd, sessionId: tab.sessionId });
+  tab.waking = false;
+  if (!state.tabs.includes(tab) || !tab.asleep) return;
+  if (res.missing) { // a removed worktree, or a drive that is not connected right now
+    const remove = await gvDialog({
+      title: t('keep.missing.title', { name: tabTitle(tab) }),
+      body: esc(t('keep.missing', { dir: tab.cwd })),
+      buttons: [{ label: t('keep.missing.remove'), kind: 'danger', value: true }, { label: t('gv.cancel'), value: null }],
+    });
+    if (remove) closeTab(tab.id);
+    return;
+  }
+  tab.asleep = false;
+  if (tab.view) {
+    const before = state.activeId;
+    mountView(tab);
+    activateTab(tab.id);
+    refreshGit(tab);
+    await loadRepoView(tab, before);
+    return;
+  }
+  tab.agentArgs = res.args;
+  tab.resumed = !!res.args;
+  if (!res.args) { tab.sessionId = null; tab.title = ''; }
+  await startTerminal(tab);
+}
+
+// Claude reports its id by itself (handleAgentEvent). OpenCode is asked, but only for kept sessions, as that starts a
+// process: when the title or a finished turn says there is something new. The wait gathers both in one question.
+function findSessionId(tab) {
+  if (tab.kind !== 'opencode' || !tab.keep || tab.asleep) return;
+  clearTimeout(tab.findTimer);
+  tab.findTimer = setTimeout(async () => {
+    const title = agentTask(tab);
+    if (!title || !state.tabs.includes(tab)) return;
+    const taken = state.tabs.filter((x) => x !== tab && x.sessionId).map((x) => x.sessionId);
+    const id = await api.findOpencodeSession({ cwd: tab.startCwd, title, taken });
+    if (!id || agentTask(tab) !== title) return;
+    tab.sessionId = id;
+    saveKept();
+  }, 800);
 }
 
 // ---------------------------------------------------------------- session folders from the settings
@@ -1196,13 +1316,14 @@ function tabRow(tab, index) {
   const mark = quiet && st !== 'exited' ? '' : statusMark(st);
   const sub = `<span dir="ltr">${esc(prettyPath(tab.cwd))}</span>`;
   const color = tabColor(tab.color);
+  const keep = tab.keep ? `<span class="tab-keep" title="${esc(t(tab.asleep ? 'keep.asleep' : 'keep.on'))}">${icon('bookmark')}</span>` : '';
   return `
-    <li class="tab-item ${tab.kind} ${tab.exited ? 'exited' : ''} ${tab.id === state.activeId ? 'active' : ''} ${color ? 'tinted' : ''}"
+    <li class="tab-item ${tab.kind} ${tab.exited ? 'exited' : ''} ${tab.asleep ? 'asleep' : ''} ${tab.id === state.activeId ? 'active' : ''} ${color ? 'tinted' : ''}"
       data-id="${tab.id}" draggable="true" ${color ? `style="--tc:${color}"` : ''}
       title="${esc(tabTitle(tab))}&#10;${esc(tab.cwd)}${index < 9 ? t('tab.hint', { n: index + 1 }) : ''}">
       <span class="tab-avatar" title="${isAgent(tab.kind) ? t('tab.kind.agent', { agent: AGENTS[tab.kind].full }) : tab.view ? t('gv.kind.' + tab.view) : t('tab.kind.shell')}">${icon(kindIcon(tab.kind))}</span>
       <span class="tab-text">
-        <div class="tab-name">${esc(tabTitle(tab))}</div>
+        <div class="tab-name"><span>${esc(tabTitle(tab))}</span>${keep}</div>
         <div class="tab-sub">${sub}</div>
       </span>
       <span class="tab-status">${mark}</span>
@@ -1211,6 +1332,7 @@ function tabRow(tab, index) {
 }
 
 function renderTabs() {
+  saveKept();
   const list = $('#tab-list');
   if (list.querySelector('.tab-rename')) return; // don't yank the field away mid-rename
   const order = flatOrder();
@@ -1236,8 +1358,8 @@ function renderTabs() {
         </li>`;
     }).join('');
   }
-  $('#welcome').classList.toggle('hidden', state.tabs.length > 0);
-  document.body.classList.toggle('no-tabs', state.tabs.length === 0);
+  $('#welcome').classList.toggle('hidden', !!activeTab()); // also with kept sessions that are not open yet
+  document.body.classList.toggle('no-tabs', !activeTab());
   $('#tab-count').textContent = state.tabs.length || '';
 }
 
@@ -1330,6 +1452,7 @@ $('#sessions-section').addEventListener('contextmenu', (e) => {
       inGroup
         ? { label: t('menu.outOfFolder'), icon: 'folder', action: () => { const g = state.layout.find((x) => x.type === 'group' && x.tabs.includes(tab.id)); detachTab(tab.id); state.layout.splice(state.layout.indexOf(g) + 1, 0, { type: 'tab', id: tab.id }); syncTabOrder(); renderTabs(); } }
         : { label: t('menu.newFolderWith'), icon: 'folder', action: () => createGroup({ withTab: tab.id }) },
+      { label: t(tab.keep ? 'menu.unkeep' : 'menu.keep'), icon: 'bookmark', action: () => setKeep(tab, !tab.keep) },
       'sep',
       ...enabledAgents().map((a) => ({ label: t('menu.agentHere', { agent: agentName(a) }), icon: AGENTS[a].icon, action: () => openTab({ cwd: tab.cwd, kind: a }) })),
       { label: t('menu.shellHere'), icon: 'terminal', action: () => openTab({ cwd: tab.cwd, kind: 'shell' }) },
@@ -1552,7 +1675,7 @@ function findPin(dir) {
 }
 
 function isRunning(dir) {
-  return state.tabs.some((t) => !t.exited && !t.view && samePath(t.cwd, dir));
+  return state.tabs.some((t) => !t.exited && !t.asleep && !t.view && samePath(t.cwd, dir));
 }
 
 function projectRow(p, { showRel = false } = {}) {
@@ -2553,6 +2676,7 @@ async function init() {
   $('#btn-wt-view').addEventListener('click', () => hereDir() && openRepoView('worktrees', hereDir()));
 
   renderAgentUI();
+  restoreKept();
   applyFolderRules();
   updateTopbar();
   await rescan();
