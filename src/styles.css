@@ -265,7 +265,13 @@ body.sidebar-collapsed #sidebar-resizer { display: none; }
 .tab-item.exited .tab-avatar { opacity: 0.5; }
 
 .tab-text { min-width: 0; flex: 1; }
-.tab-name { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tab-name { display: flex; align-items: center; gap: 5px; font-weight: 500; }
+.tab-name > span:first-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* kept over a restart (context menu); asleep: back from the last run and not opened yet */
+.tab-keep { flex: none; display: grid; color: var(--muted); }
+.tab-keep .icon { width: 11px; height: 11px; }
+.tab-item.asleep .tab-avatar { opacity: 0.5; }
+.tab-item.asleep .tab-name > span:first-child { color: var(--muted); }
 .tab-sub {
   font-size: var(--text-xs);
   color: var(--muted);
@@ -319,12 +325,8 @@ body.no-pulse .st.waiting { animation: none; }
 }
 /* slower rather than still: a still ring looks like a program that hangs */
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }
-<<<<<<< HEAD
-.tab-item.claude .spinner { border-top-color: var(--claude); }
-=======
 .st.busy .spinner { border-top-color: var(--st-working, var(--accent)); }
 .tab-item.claude .spinner { border-top-color: var(--st-working, var(--claude)); }
->>>>>>> master
 @keyframes spin { to { transform: rotate(360deg); } }
 .tab-close { display: none; width: 22px; height: 22px; margin: -3px -3px -3px 0; }
 .tab-item:hover .tab-close { display: grid; }

@@ -5,6 +5,8 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 contextBridge.exposeInMainWorld('api', {
   // terminals
   createPty: (opts) => ipcRenderer.invoke('pty:create', opts),
+  resumeSession: (s) => ipcRenderer.invoke('session:resume', s),
+  findOpencodeSession: (s) => ipcRenderer.invoke('session:findOpencode', s),
   shellPrompt: (cwd) => ipcRenderer.invoke('shell:prompt', cwd),
   gitStatus: (dir) => ipcRenderer.invoke('gitx:status', dir),
   gitBranches: (dir) => ipcRenderer.invoke('gitx:branches', dir),

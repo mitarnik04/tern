@@ -1174,7 +1174,7 @@ const removingWts = new Set();
 const isRemoving = (wt) => !!wt && removingWts.has(wt.toLowerCase());
 
 // Worktrees and Git views, which show the state
-const repoViews = () => state.tabs.filter((x) => x.view && !x.controller.loading).map((x) => x.controller);
+const repoViews = () => state.tabs.filter((x) => x.view && x.controller && !x.controller.loading).map((x) => x.controller);
 
 async function removeWorktreeFolder(dir, wt) {
   const key = wt.toLowerCase();
@@ -1345,7 +1345,12 @@ async function openRepoView(kind, dir) {
   const open = known && state.tabs.find((x) => x.view === kind && samePath(x.cwd, known));
   if (open) { activateTab(open.id); return open; }
   const before = state.activeId;
-  const tab = openViewTab({ kind, cwd: dir });
+  return loadRepoView(openViewTab({ kind, cwd: dir }), before);
+}
+
+// before: the tab to go back to when there is nothing to show
+async function loadRepoView(tab, before) {
+  const { view: kind, cwd: dir } = tab;
   const [st, data] = await Promise.all([api.gitStatus(dir), kind === 'worktrees' ? api.gitWorktrees(dir) : api.gitBranches(dir)]);
   if (!state.tabs.includes(tab)) return null; // closed while loading
   const root = st?.repo && (kind === 'worktrees' ? st.mainRoot : st.root);

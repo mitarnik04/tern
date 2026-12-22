@@ -66,6 +66,7 @@ const DEFAULT_CONFIG = {
   opencodeArgs: '',
   opencodeTernTheme: true, // start OpenCode with the theme "tern", made from the active Tern theme
   editorCommand: 'code',  // the user's own command, when editor is 'custom'
+  keptSessions: [],      // sessions kept over a restart, in sidebar order (saveKept in renderer.js)
   sessionFolders: [],    // sidebar folders defined in the settings: { id, name, kinds, project, pinned }
   autoFetch: true,       // git fetch every 3 minutes in the repositories open in tabs, as VS Code's git.autofetch
   scanDepth: 2,
@@ -144,13 +145,17 @@ if (app.isPackaged && config.lastVersion !== app.getVersion()) {
 }
 
 let saveTimer = null;
+function writeConfig() {
+  saveTimer = null;
+  fs.mkdirSync(path.dirname(CONFIG_PATH), { recursive: true });
+  fs.writeFileSync(CONFIG_PATH, JSON.stringify(config, null, 2));
+}
 function saveConfig() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    fs.mkdirSync(path.dirname(CONFIG_PATH), { recursive: true });
-    fs.writeFileSync(CONFIG_PATH, JSON.stringify(config, null, 2));
-  }, 200);
+  saveTimer = setTimeout(writeConfig, 200);
 }
+// a change made right before quitting is still waiting for its timer
+app.on('will-quit', () => { if (saveTimer) { clearTimeout(saveTimer); writeConfig(); } });
 
 // ---------------------------------------------------------------- window
 
@@ -318,6 +323,10 @@ function writeOpencodeTheme(t) {
 // report working / done / needs permission as OSC 777 (handleAgentEvent in the renderer). Claude passes a hook's
 // "terminalSequence" output to the terminal. Nothing is installed into Claude's own settings.
 const CLAUDE_HOOKS = path.join(app.getPath('userData'), 'claude-status.json');
+// Another hook reports the id of the conversation, at the start and after /clear or /resume, so a kept session can
+// go on with it. Claude has it in the hook's environment; a batch file puts it in without starting a whole
+// PowerShell (args: run directly, not through a shell).
+const CLAUDE_SESSION_HOOK = path.join(app.getPath('userData'), 'claude-session.cmd');
 function claudeStatusArgs() {
   const hook = (event, matcher) => {
     const seq = `\x1b]777;notify;tern;${JSON.stringify({ v: 1, agent: 'claude', event })}\x07`;
@@ -330,8 +339,12 @@ function claudeStatusArgs() {
     StopFailure: [hook('stop_failure')],
     PermissionRequest: [hook('permission_request')],
     Notification: [hook('idle_prompt', 'idle_prompt')],
+    SessionStart: [{ hooks: [{ type: 'command', command: 'cmd.exe', args: ['/d', '/c', CLAUDE_SESSION_HOOK] }] }],
   };
   try {
+    const seq = `\x1b]777;notify;tern;${JSON.stringify({ v: 1, agent: 'claude', event: 'session', id: '%CLAUDE_CODE_SESSION_ID%' })}\x07`;
+    const cmd = `@echo ${JSON.stringify({ terminalSequence: seq })}\r\n`;
+    if (!fs.existsSync(CLAUDE_SESSION_HOOK) || fs.readFileSync(CLAUDE_SESSION_HOOK, 'utf8') !== cmd) fs.writeFileSync(CLAUDE_SESSION_HOOK, cmd);
     const json = JSON.stringify({ hooks });
     if (!fs.existsSync(CLAUDE_HOOKS) || fs.readFileSync(CLAUDE_HOOKS, 'utf8') !== json) fs.writeFileSync(CLAUDE_HOOKS, json);
   } catch { return ''; } // read-only profile: Claude runs without them
@@ -462,6 +475,42 @@ ipcMain.handle('pty:create', (event, { cwd, kind, agentArgs, cols, rows, theme, 
   const recent = Object.prototype.hasOwnProperty.call(AGENTS, kind) && !shellAfterAgent ? touchRecent(dir) : null;
   return { id, cwd: dir, direct: !!direct, recent };
 });
+// ---- kept sessions: going on with an agent's conversation after a restart
+
+// What a kept session starts with: the agent's arguments for its conversation, none if there is nothing to go on
+// with. Claude writes a conversation down with its first message and refuses an id it does not know.
+ipcMain.handle('session:resume', async (_e, { kind, cwd, sessionId }) => {
+  const exists = (p) => fs.promises.access(p).then(() => true, () => false);
+  if (!await exists(cwd)) return { missing: true };
+  if (kind === 'claude' && /^[0-9a-f-]{36}$/i.test(sessionId || '')) {
+    const projects = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects');
+    const dirs = await fs.promises.readdir(projects).catch(() => []);
+    const found = await Promise.all(dirs.map((d) => exists(path.join(projects, d, `${sessionId}.jsonl`))));
+    if (found.includes(true)) return { args: `--resume ${sessionId}` };
+  }
+  if (kind === 'opencode' && /^ses_\w+$/.test(sessionId || '')) return { args: `--session ${sessionId}` };
+  return { args: '' };
+});
+
+// OpenCode does not tell the terminal which session it shows, only its title. Its own service knows them all: the
+// one with this title in this folder, the latest if there are several. taken: ids other tabs have already.
+ipcMain.handle('session:findOpencode', async (_e, { cwd, title, taken }) => {
+  const m = (config.opencodeCommand || AGENTS.opencode).trim().match(/^"([^"]+)"|^(\S+)/);
+  const out = await new Promise((resolve) => {
+    execFileOff('cmd.exe', ['/d', '/s', '/c', `""${m[1] || m[2]}" api get /api/session?limit=100"`],
+      { cwd, timeout: 10000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, windowsVerbatimArguments: true, env: cleanEnv() },
+      (err, stdout) => resolve(err ? '' : stdout));
+  });
+  let list;
+  try { list = JSON.parse(out).data; } catch { return null; } // OpenCode 1, or the service does not run
+  const same = (a, b) => path.normalize(a || '').toLowerCase() === path.normalize(b).toLowerCase();
+  const cut = title.match(/^(.+?)(?:\.\.\.|…)$/)?.[1]; // long titles are cut off in the window title
+  const hits = (Array.isArray(list) ? list : []).filter((s) => !s.parentID && !taken.includes(s.id)
+    && same(s.location?.directory, cwd) && (s.title === title || (cut && s.title?.startsWith(cut))));
+  hits.sort((a, b) => (b.time?.updated || 0) - (a.time?.updated || 0));
+  return hits[0]?.id || null;
+});
+
 ipcMain.handle('shell:prompt', (_e, cwd) => (config.shell === 'cmd' ? null : shellPrompt(cwd && fs.existsSync(cwd) ? cwd : os.homedir())));
 
 ipcMain.on('pty:write', (_e, id, data) => ptys.get(id)?.write(data));
